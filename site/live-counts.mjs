@@ -30,7 +30,8 @@ export async function refreshLiveCounts(root, request = globalThis.fetch) {
   const merged = root.querySelector('[data-live-merged]');
   const total = Number(merged?.dataset.total), recent = Number(merged?.dataset.recent);
   const publicGeneratedAt = merged?.dataset.generatedAt;
-  const fleetKeep = good.get(root.querySelector('[data-live-counts="fleet"]'));
+  const fleetTarget = root.querySelector('[data-live-counts="fleet"]');
+  const fleetKeep = good.get(fleetTarget) ?? (fleetTarget?.dataset.baked !== undefined);
   if (merged && !fleetKeep) merged.innerHTML = renderMergedCounts(total, recent, undefined, publicGeneratedAt);
   await Promise.all([
     ['people', 'people-at-work.json', validatePeopleCounts, renderPeopleCounts],
@@ -40,8 +41,11 @@ export async function refreshLiveCounts(root, request = globalThis.fetch) {
     const target = root.querySelector(`[data-live-counts="${kind}"]`);
     if (!target) return;
     const fallback = kind === 'fleet' ? renderFleetCounts() : unavailable;
-    const keep = good.get(target);  // a copy this page already read and validated: never blanked by a slow or failed re-read
-    if (!keep && kind !== 'cost') target.innerHTML = fallback;  // the cost card keeps its built copy until a read replaces it
+    // The copy to keep: what this page read and validated, else what the Pages build put in the page (data-baked). A slow or
+    // failed read never blanks it.
+    if (!good.has(target) && target.dataset.baked !== undefined) good.set(target, { html: target.innerHTML });
+    const keep = good.get(target);
+    if (!keep && kind !== 'cost') target.innerHTML = fallback;
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
     controllers.push(controller);
     try {
@@ -57,7 +61,7 @@ export async function refreshLiveCounts(root, request = globalThis.fetch) {
       if (active.get(root) !== controllers) return;
       console.error('Live counts unavailable.');
       if (keep) { target.innerHTML = keep.html + staleMark;
-        if (kind === 'fleet' && merged) merged.innerHTML = renderMergedCounts(total, recent, keep.value, publicGeneratedAt);
+        if (kind === 'fleet' && merged && keep.value) merged.innerHTML = renderMergedCounts(total, recent, keep.value, publicGeneratedAt);
         target.dataset.liveState = 'stale'; }
       else { if (kind !== 'cost') target.innerHTML = fallback; target.dataset.liveState = 'unavailable'; }
     } finally { clearTimeout(timer); controller.abort(); updatePeopleFreshness(root); }

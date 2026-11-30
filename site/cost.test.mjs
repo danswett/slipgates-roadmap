@@ -107,3 +107,9 @@ test('the page builds with the tile from data/cost.json and without it', () => {
   }
   assert.doesNotMatch(build({ ...fresh, host: 'SECRET-HOST' }), /SECRET-HOST/);
 });
+
+test('the build marks only a tile that carries real data as a copy to keep', () => {
+  const marked = (html) => /data-live-counts="cost" data-baked/.test(html);
+  assert.equal(marked(build(undefined)), false);
+  assert.equal(marked(build({ ...sample(), generatedAt: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') })), true);
+});

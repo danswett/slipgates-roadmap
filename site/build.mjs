@@ -44,7 +44,9 @@ const count = (n) => {
   return 'Data unavailable';
 };
 const stats = value?.stats?.['danswett/agent-bridge'], issues = stats?.issues?.counts;
-const fleetCounts = readFleetCounts(fleet);
+const fleetCounts = readFleetCounts(fleet), peopleCounts = readPeopleCounts(people), costCounts = readCostFile(cost);
+// data-baked: this tile already holds real data, which a failed first live read keeps (marked Stale) instead of blanking it.
+const baked = (value) => value ? ' data-baked' : '';
 const glyph = (body) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const warn = glyph('<path d="M10 3l7.5 13h-15zM10 8.5v3.5M10 14.5v.01"/>');
 const clock = glyph('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2.5"/>');
@@ -56,7 +58,7 @@ const done = epics.reduce((n, e) => n + e.closed, 0), total = epics.reduce((n, e
 const tile = (title, body) => `<div class="card"><h2>${title}</h2>${body}</div>`;
 const number = (n) => { const result = count(n); return `<div class="${typeof result === 'number' ? 'stat num' : 'none'}">${result}</div>`; };
 const mergedTile = () => `<div data-live-merged data-total="${count(stats?.prsMergedTotal)}" data-recent="${count(stats?.merges?.last_24_hours)}" data-generated-at="${escape(timestamp)}">${renderMergedCounts(stats?.prsMergedTotal, stats?.merges?.last_24_hours, fleetCounts, timestamp)}</div>`;
-const peopleTile = () => `<div data-live-counts="people">${renderPeopleCounts(readPeopleCounts(people))}</div>`;
+const peopleTile = () => `<div data-live-counts="people"${baked(peopleCounts)}>${renderPeopleCounts(peopleCounts)}</div>`;
 const time = `<time datetime="${escape(timestamp)}">${escape(updated)}</time>`, stale = Date.now() - Date.parse(timestamp) > 15 * 60000;
 const stamp = `<span class="stamp${reason ? ' stale' : ''}">${reason ? warn : clock}<span>${stale ? 'Out of date. Last update ' : reason ? 'Data unavailable. ' : 'Updated '}${time}</span></span>`;
 const content = reason
@@ -66,7 +68,7 @@ const content = reason
 <div class="grid tiles" aria-label="Totals">${tile('Commits', number(stats?.commits?.total) + staleBadge(stats?.commits) + '<div class="sub">on main, all time</div>')}
 ${tile('Pull requests merged', mergedTile() + staleBadge(stats?.merges, stats?.pull_requests))}
 ${tile('Issues resolved', `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div>` + ([issues?.resolved, issues?.total].every(Number.isSafeInteger) && issues.resolved >= 0 && issues.total >= issues.resolved ? bar(issues.resolved, issues.total, 'Issues resolved', true) : ''))}
-${tile('People at work', peopleTile())}</div><div class="grid"><div data-live-counts="cost" style="display:contents">${renderCostTile(readCostFile(cost))}</div></div>${renderCharts(stats)}
+${tile('People at work', peopleTile())}</div><div class="grid"><div data-live-counts="cost"${baked(costCounts)} style="display:contents">${renderCostTile(costCounts)}</div></div>${renderCharts(stats)}
 <section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2><ul class="epics">${renderEpics(epics, escape)}</ul></section>${renderBlockers(epics, escape)}${renderNeedsBlocker(epics, escape)}`;
 mkdirSync(out, { recursive: true });
 for (const asset of ['tokens.css', 'style.css', 'blockers.css', 'fonts', 'people-freshness.mjs', 'live-counts.mjs', 'people-at-work.mjs', 'fleet-counts.mjs', 'cost.mjs', 'stale.mjs']) cpSync(fileURLToPath(new URL(asset, import.meta.url)), join(out, asset), { recursive: true });
@@ -76,6 +78,6 @@ writeFileSync(join(out, 'index.html'), `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Slipgates roadmap</title><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="blockers.css">
 </head><body><div class="wrap"><header class="top"><a class="lockup" href="./">${mark}<span>Slipgates</span><span class="sep" aria-hidden="true">/</span><span>Roadmap</span></a>${stamp}</header><main>
-${content}<div data-live-counts="fleet">${renderFleetCounts(fleetCounts)}</div>
+${content}<div data-live-counts="fleet"${baked(fleetCounts)}>${renderFleetCounts(fleetCounts)}</div>
 </main><footer><span>Public data from github.com/danswett/agent-bridge; private slipgates-fleet epics are not included.</span><span>No cookies or trackers. Counts read from public GitHub.</span></footer></div><script type="module" src="live-counts.mjs"></script></body></html>
 `);

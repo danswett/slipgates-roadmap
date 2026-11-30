@@ -185,3 +185,16 @@ test('the page re-reads every 60 seconds, but not while hidden', async (t) => {
   calls.length = 0; root.hidden = true; refresh(); await new Promise(setImmediate); assert.deepEqual(calls, []);
   root.hidden = false; refresh(); await new Promise(setImmediate); assert.equal(calls.length, 2);
 });
+
+test('a failed first read keeps the copy the Pages build put in the page, marked Stale', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const merged = { dataset: { total: '100', recent: '17', generatedAt: goodAge(60000) }, innerHTML: 'BAKED_MERGED' };
+  const root = page(merged);
+  for (const target of Object.values(root.targets)) target.dataset.baked = '';
+  for (let i = 0; i < 2; i++) await refreshLiveCounts(root, async () => { throw new Error('offline'); });
+  for (const target of Object.values(root.targets)) {
+    assert.equal(target.innerHTML, 'LAST_GOOD_VALUE<span class="live-stale">Stale</span>');
+    assert.equal(target.dataset.liveState, 'stale');
+  }
+  assert.equal(merged.innerHTML, 'BAKED_MERGED', 'the built total, which includes the fleet counts, is not reduced');
+});
