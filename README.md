@@ -101,7 +101,10 @@ SRE manages the custom domain. Validate with `pwsh -File quality/run.ps1` (Node,
 
 The cost tile accepts legacy call-unit records and the Copilot extension (`aiCredits`,
 `aiCreditsPerMerge`, `copilotUnits`, `copilotMissingAicCalls`, `copilotVmsReporting`, optional
-role `aiCredits`). Request units may be fractional. Actual AI credits are shown separately
+role `aiCredits` and `aiCreditsPerMerge`). The role table and separate seven-day AIC
+history show credits per merge by Chief, Lead, Builder and Reviewer (plus Other), dividing
+by all merges. Legacy days with no AIC remain unavailable. Request units may be fractional.
+Actual AI credits are shown separately
 from the historical 300-call-unit target; missing credit coverage says Data unavailable.
 There is no fixed conversion from Claude/Codex historical call units to actual Copilot AIC.
 Deploy this backward-compatible reader before the fleet producer emits the extra fields.

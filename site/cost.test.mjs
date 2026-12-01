@@ -20,7 +20,8 @@ test('the target is 300 units per merge', () => assert.equal(COST_TARGET, 300));
 test('Copilot credits and fractional request units validate and render separately from the target', () => {
   const value = sample({ units: 1200.25, unitsPerMerge: 300.1, aiCredits: 100.25, aiCreditsPerMerge: 25.1,
     copilotUnits: 10.25, copilotMissingAicCalls: 0, copilotVmsReporting: 7 });
-  value.roles.Lead = { units: 600.25, unitsPerMerge: 150.1, aiCredits: 50.125 };
+  value.roles.Lead = { units: 600.25, unitsPerMerge: 150.1, aiCredits: 50.125, aiCreditsPerMerge: 12.5 };
+  value.series[6] = { ...value.series[6], aiCredits: 100.25, aiCreditsPerMerge: 25.1, roles: { Lead: value.roles.Lead } };
   assert.ok(validateCost(value, NOW));
   const html = renderCostTile(value, NOW);
   assert.match(html, /100.3 total/);
@@ -28,13 +29,22 @@ test('Copilot credits and fractional request units validate and render separatel
   assert.match(html, /AI credits are separate from the 300 call-unit target/);
   assert.match(html, /Copilot recorded request units/);
   assert.match(html, /<td>50.1<\/td>/);
+  assert.match(html, /<td>12.5<\/td>/);
+  assert.match(html, /Copilot AI credits per merge, last 7 days/);
   for (const change of [{ aiCredits: -1 }, { aiCredits: NaN }, { aiCreditsPerMerge: 999 },
     { copilotVmsReporting: 1.5 }, { copilotMissingAicCalls: 'x' }, { copilotUnits: Infinity },
-    { host: 'PRIVATE' }, { roles: { Lead: { ...value.roles.Lead, records: [] } } }])
+    { host: 'PRIVATE' }, { roles: { Lead: { ...value.roles.Lead, records: [] } } },
+    { roles: { Lead: { ...value.roles.Lead, aiCreditsPerMerge: 999 } } },
+    { roles: { Lead: { ...value.roles.Lead, aiCredits: null } } },
+    { series: [...value.series.slice(0, 6), { ...value.series[6], aiCreditsPerMerge: 999 }] },
+    { series: [...value.series.slice(0, 6), { ...value.series[6], aiCredits: null }] }])
     assert.equal(validateCost({ ...value, ...change }, NOW), undefined);
   const missing = { ...value, aiCredits: null, aiCreditsPerMerge: null, copilotMissingAicCalls: 2 };
   assert.ok(validateCost(missing, NOW));
   assert.match(renderCostTile(missing, NOW), /Copilot AI credits: Data unavailable total/);
+  const legacy = structuredClone(value);
+  delete legacy.roles.Lead.aiCreditsPerMerge;
+  assert.ok(validateCost(legacy, NOW), 'the earlier total-only role extension stays compatible');
 });
 
 test('only an exact, bounded public record validates', () => {
