@@ -17,6 +17,26 @@ const sample = (over = {}) => ({ schema: 1, generatedAt: '2026-11-23T20:05:11Z',
 
 test('the target is 300 units per merge', () => assert.equal(COST_TARGET, 300));
 
+test('Copilot credits and fractional request units validate and render separately from the target', () => {
+  const value = sample({ units: 1200.25, unitsPerMerge: 300.1, aiCredits: 100.25, aiCreditsPerMerge: 25.1,
+    copilotUnits: 10.25, copilotMissingAicCalls: 0, copilotVmsReporting: 7 });
+  value.roles.Lead = { units: 600.25, unitsPerMerge: 150.1, aiCredits: 50.125 };
+  assert.ok(validateCost(value, NOW));
+  const html = renderCostTile(value, NOW);
+  assert.match(html, /100.3 total/);
+  assert.match(html, /25.1 per merge/);
+  assert.match(html, /AI credits are separate from the 300 call-unit target/);
+  assert.match(html, /Copilot recorded request units/);
+  assert.match(html, /<td>50.1<\/td>/);
+  for (const change of [{ aiCredits: -1 }, { aiCredits: NaN }, { aiCreditsPerMerge: 999 },
+    { copilotVmsReporting: 1.5 }, { copilotMissingAicCalls: 'x' }, { copilotUnits: Infinity },
+    { host: 'PRIVATE' }, { roles: { Lead: { ...value.roles.Lead, records: [] } } }])
+    assert.equal(validateCost({ ...value, ...change }, NOW), undefined);
+  const missing = { ...value, aiCredits: null, aiCreditsPerMerge: null, copilotMissingAicCalls: 2 };
+  assert.ok(validateCost(missing, NOW));
+  assert.match(renderCostTile(missing, NOW), /Copilot AI credits: Data unavailable total/);
+});
+
 test('only an exact, bounded public record validates', () => {
   assert.ok(validateCost(sample(), NOW));
   const bad = [null, [], 'x', sample({ schema: 2 }), sample({ units: -1 }), sample({ units: 1.5 }), sample({ units: '5' }),

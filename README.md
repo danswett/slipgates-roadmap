@@ -98,3 +98,10 @@ counts share one muted note; diagnostics stay in stderr, not the unavailable pag
 The footer distinguishes excluded private epics from the public fleet counts.
 Cron refreshes every five minutes, best effort; the page shows its Pacific update time.
 SRE manages the custom domain. Validate with `pwsh -File quality/run.ps1` (Node, Python and actionlint).
+
+The cost tile accepts legacy call-unit records and the Copilot extension (`aiCredits`,
+`aiCreditsPerMerge`, `copilotUnits`, `copilotMissingAicCalls`, `copilotVmsReporting`, optional
+role `aiCredits`). Request units may be fractional. Actual AI credits are shown separately
+from the historical 300-call-unit target; missing credit coverage says Data unavailable.
+There is no fixed conversion from Claude/Codex historical call units to actual Copilot AIC.
+Deploy this backward-compatible reader before the fleet producer emits the extra fields.
