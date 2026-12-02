@@ -70,6 +70,25 @@ test('null ratios and null days are Data unavailable, never zero', () => {
   assert.match(html, /<td>2026-11-18<\/td><td>Data unavailable<\/td>/);
 });
 
+test('Copilot exclusion is explicit and zero legacy units cannot earn a within-target verdict', () => {
+  const html = renderCostTile(validateCost(sample({ units: 0, merges: 88, unitsPerMerge: 0,
+    roles: {}, coordinationSharePct: null }), NOW), NOW);
+  assert.match(html, /Legacy-only coverage: Copilot CLI usage is excluded/);
+  assert.match(html, /No legacy usage recorded; Copilot cost not measured/);
+  assert.doesNotMatch(html, />0<small>|within the 300 target|share is Data unavailable/);
+  assert.match(html, /Gaps mean no merges, no legacy usage, or missing legacy data/);
+  assert.match(html, /Updated Nov 23, 12:05[\s ]PM PT/);
+  assert.doesNotMatch(html, /Updated 2026-11-23T/);
+});
+
+test('zero legacy series days are unmeasured gaps and labelled rows, never measured zero bars', () => {
+  const series = sample().series.map(d => ({ ...d, units: 0, merges: 88, unitsPerMerge: 0 }));
+  const html = renderCostTile(validateCost(sample({ units: 0, merges: 88, unitsPerMerge: 0,
+    roles: {}, coordinationSharePct: null, series }), NOW), NOW);
+  assert.equal((html.match(/<td>No legacy usage recorded<\/td>/g) ?? []).length, 7);
+  assert.doesNotMatch(html, /class="cost-bar|class="cost-seg|<td>0<\/td>/);
+});
+
 test('an old file shows the shared Stale badge with its own time and year; no file shows Data unavailable', () => {
   const html = renderCostTile(validateCost(sample(), NOW), NOW + 4 * 3600000);
   assert.equal(html.match(/class="stale-badge">Stale<\/span>/g)?.length, 1);

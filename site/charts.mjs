@@ -42,7 +42,8 @@ export function renderCharts(stats, generatedAt) {
     const max = Math.max(...days.map(b => b.count), 1), average = Math.round(days.reduce((n, b) => n + b.count, 0) / 14);
     daily = `<div class="stat num">${average}<small>PRs merged per day, 14-day average</small></div>
 <div class="bars" role="img" aria-label="Pull requests merged per day over 14 days, today ${days.at(-1).count}">${days.map(b => `<i style="--h:${Math.round(b.count / max * 100)}%"></i>`).join('')}</div>
-<div class="axis-l" aria-hidden="true"><span>13 days ago</span><span>Today</span></div>${table(days, false)}`;
+<div class="axis-l" aria-hidden="true"><span>13 days ago</span><span>Today</span></div>
+<p class="sub">Zero-height bars are confirmed zero-merge days, not missing data. Dates and counts are in the table.</p>${table(days, false)}`;
   }
   return `<div class="grid charts"><section class="card" aria-labelledby="h-mph"><h2 id="h-mph">Merges per hour, last 24 h</h2>${badge(stats?.merges)}${staleBadge(stats?.merges)}${hours ? hourly : unavailable('hourly merges')}</section>
 <section class="card" aria-labelledby="h-throughput"><h2 id="h-throughput">Throughput</h2>${badge(stats?.pull_requests)}${staleBadge(stats?.pull_requests)}${days ? daily : unavailable('daily merged PRs')}

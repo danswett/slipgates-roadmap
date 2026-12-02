@@ -4,6 +4,17 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { renderMergedCounts } from './fleet-counts.mjs';
+
+test('merged-source timestamps show Pacific winter/summer time and retain machine-readable instants', () => {
+  for (const [at, text] of [['2026-12-02T16:10:10.392595+00:00', /Dec 2, 8:10[\s ]AM PT/],
+    ['2026-07-02T16:10:10Z', /Jul 2, 9:10[\s ]AM PT/]]) {
+    const html = renderMergedCounts(10, 2, undefined, at);
+    assert.ok(html.includes(`datetime="${at}"`));
+    assert.match(html, text);
+    assert.doesNotMatch(html, />2026-.*T.*<\/time>|\(UTC\)/);
+  }
+});
 
 const bins = (prefix, size) => Object.fromEntries(Array.from({ length: size },
   (_, i) => [`${prefix}${String(i).padStart(2, '0')}`, i + 1]));

@@ -45,25 +45,31 @@ export function validateCost(value, now = Date.now()) {
 
 const card = (body) => `<section class="card cost" aria-labelledby="h-cost"><h2 id="h-cost">Cost per merge</h2>${body}</section>`;
 const fmt = (n) => Number(n.toFixed(1)).toString();
+const pacific = (at) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(at)) + ' PT';
 
 export function renderCostTile(cost, now = Date.now()) {
   if (!cost) return card('<p class="none">Data unavailable</p>');
-  const ratio = cost.unitsPerMerge;
+  const unmeasured = cost.units === 0;
+  const ratio = unmeasured ? null : cost.unitsPerMerge;
   const old = now - Date.parse(cost.generatedAt) > STALE_AFTER;
   const shown = ratio === null ? null : Number(fmt(ratio));  // the verdict follows the number shown
   const verdict = ratio === null ? '' : shown > COST_TARGET ? ` (above the ${COST_TARGET} target)` : ` (within the ${COST_TARGET} target)`;
-  const head = ratio === null ? '<div class="none">Data unavailable</div>'
-    : `<div class="stat num">${fmt(ratio)}<small>units per merge ${old ? `on ${cost.day}` : 'today'}, target ${COST_TARGET}${verdict}</small></div>`;
+  const head = '<p class="sub">Legacy-only coverage: Copilot CLI usage is excluded. This is not total fleet cost.</p>' +
+    (unmeasured ? '<div class="none">No legacy usage recorded; Copilot cost not measured</div>'
+    : ratio === null ? '<div class="none">Data unavailable</div>'
+    : `<div class="stat num">${fmt(ratio)}<small>units per merge ${old ? `on ${cost.day}` : 'today'}, target ${COST_TARGET}${verdict}</small></div>`);
   const roles = ['Lead', 'Chief', 'Builder', 'Reviewer'].filter((name) => cost.roles[name]).map((name) => {
     const r = cost.roles[name];
     return `<tr><th scope="row">${name}</th><td>${r.unitsPerMerge === null ? 'Data unavailable' : fmt(r.unitsPerMerge)}</td><td>${r.units}</td></tr>`;
   }).join('');
-  const share = cost.coordinationSharePct === null ? 'Data unavailable' : `${fmt(cost.coordinationSharePct)}%`;
+  const share = unmeasured || cost.coordinationSharePct === null
+    ? 'not measurable without recorded legacy units' : `${fmt(cost.coordinationSharePct)}% of recorded legacy units`;
   const max = Math.max(COST_TARGET * 1.25, ...cost.series.map((d) => d.unitsPerMerge ?? 0));
   const y = (v) => (112 - v / max * 100).toFixed(1);
   const split = (d) => d.roles && Object.keys(d.roles).length && Object.values(d.roles).every((r) => r.unitsPerMerge !== null);
   const bars = cost.series.map((d, i) => {
-    if (d.unitsPerMerge === null) return '';
+    if (d.units === 0 || d.unitsPerMerge === null) return '';
     const x = (8 + i * 78).toFixed(0), today = i === 6 ? ' today' : '';
     if (!split(d)) return `<rect class="cost-bar${today}" x="${x}" width="60" y="${y(d.unitsPerMerge)}" height="${(112 - y(d.unitsPerMerge)).toFixed(1)}"/>`;
     let base = 0;  // a card-coloured outline separates segments, so colour is never the only cue
@@ -82,11 +88,11 @@ export function renderCostTile(cost, now = Date.now()) {
 <div class="axis-l" aria-hidden="true"><span>6 days ago</span><span>Today (dashed line: target ${COST_TARGET})</span></div>${legend}`;
   const cell = (v) => `<td>${v === null || v === undefined ? 'Data unavailable' : fmt(v)}</td>`;
   const roleCols = anySplit ? STACK.map((name) => `<th scope="col">${name}</th>`).join('') : '';
-  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
-    cell(d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
+  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${d.units === 0 ? '<td>No legacy usage recorded</td>' : cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
+    cell(d.units === 0 ? null : d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
   return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
 <table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>
 ${chart}<details><summary>View as a table</summary><table><caption>Units per merge, last 7 days (Pacific days)</caption>
 <thead><tr><th scope="col">Date</th><th scope="col">Units per merge</th>${roleCols}</tr></thead><tbody>${rows}</tbody></table></details>
-<p class="sub">Claude Code and Codex units (Opus 15, others 1) over all merges of both repos.${old ? '' : ` Updated ${cost.generatedAt}.`}</p>`);
+<p class="sub">Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges, no legacy usage, or missing legacy data, not zero fleet cost.${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
 }
