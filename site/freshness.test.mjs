@@ -4,6 +4,10 @@ import { MAX_AGE, isFresh, inputTimes, staleInputs, inputBadge } from './freshne
 import { monitor } from '../tools/check-freshness.mjs';
 import { updatePeopleFreshness } from './people-freshness.mjs';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const now = Date.parse('2026-12-02T16:30:00Z'), at = new Date(now).toISOString();
 const manifest = () => ({ schema: 1, inputs: Object.fromEntries(Object.keys(inputTimes()).map(key => [key, at])) });
@@ -12,10 +16,24 @@ test('a separately scheduled monitor checks the deployed manifest even if Pages 
   const check = readFileSync('.github/workflows/freshness.yml', 'utf8');
   assert.match(pages, /build\.mjs data\/roadmap\.json _site --require-data/);
   assert.match(pages, /freshness:\s+needs: deploy\s+if: always\(\)/);
-  assert.match(pages, /branch=main&status=completed&per_page=1/);
+  assert.match(pages, /actions\/artifacts\?name=roadmap-data-good&per_page=100/);
+  assert.match(pages, /\.workflow_run.head_branch == "main"/);
+  assert.match(pages, /\.workflow_run.head_repository_id == \.workflow_run.repository_id/);
   assert.match(check, /cron: '11,26,41,56 \* \* \* \*'/);
   assert.match(check, /issues: write/);
   assert.match(check, /run: node tools\/check-freshness\.mjs/);
+});
+test('the actual data-upload gate rejects error/missing stats, preserving the older good artifact', () => {
+  const pages = readFileSync('.github/workflows/pages.yml', 'utf8');
+  const code = pages.match(/python -c "(import json;[^"\r\n]+)"/)[1];
+  const dir = mkdtempSync(join(tmpdir(), 'roadmap-upload-'));
+  try {
+    for (const [data, ok] of [[{ error: 'failed', stats: {} }, false], [{ epics: [] }, false], [{ stats: {} }, true]]) {
+      writeFileSync(join(dir, 'roadmap.json'), JSON.stringify(data));
+      const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', code], { cwd: dir });
+      assert.equal(result.status === 0, ok);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('all published inputs use one inclusive 45-minute threshold, including open-page badges', () => {
   for (const [age, fresh] of [[-60001, false], [-60000, true], [MAX_AGE, true], [MAX_AGE + 1, false]]) {
