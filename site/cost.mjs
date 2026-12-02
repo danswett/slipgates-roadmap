@@ -68,7 +68,7 @@ export function renderCostTile(cost, now = Date.now()) {
   const y = (v) => (112 - v / max * 100).toFixed(1);
   const split = (d) => d.roles && Object.keys(d.roles).length && Object.values(d.roles).every((r) => r.unitsPerMerge !== null);
   const bars = cost.series.map((d, i) => {
-    if (d.unitsPerMerge === null) return '';
+    if (d.units === 0 || d.unitsPerMerge === null) return '';
     const x = (8 + i * 78).toFixed(0), today = i === 6 ? ' today' : '';
     if (!split(d)) return `<rect class="cost-bar${today}" x="${x}" width="60" y="${y(d.unitsPerMerge)}" height="${(112 - y(d.unitsPerMerge)).toFixed(1)}"/>`;
     let base = 0;  // a card-coloured outline separates segments, so colour is never the only cue
@@ -87,11 +87,11 @@ export function renderCostTile(cost, now = Date.now()) {
 <div class="axis-l" aria-hidden="true"><span>6 days ago</span><span>Today (dashed line: target ${COST_TARGET})</span></div>${legend}`;
   const cell = (v) => `<td>${v === null || v === undefined ? 'Data unavailable' : fmt(v)}</td>`;
   const roleCols = anySplit ? STACK.map((name) => `<th scope="col">${name}</th>`).join('') : '';
-  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
-    cell(d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
+  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${d.units === 0 ? '<td>No legacy usage recorded</td>' : cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
+    cell(d.units === 0 ? null : d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
   return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
 <table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>
 ${chart}<details><summary>View as a table</summary><table><caption>Units per merge, last 7 days (Pacific days)</caption>
 <thead><tr><th scope="col">Date</th><th scope="col">Units per merge</th>${roleCols}</tr></thead><tbody>${rows}</tbody></table></details>
-<p class="sub">Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges or missing legacy data, not zero fleet cost.${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
+<p class="sub">Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges, no legacy usage, or missing legacy data, not zero fleet cost.${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
 }
