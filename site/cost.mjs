@@ -47,17 +47,21 @@ const fmt = (n) => Number(n.toFixed(1)).toString();
 
 export function renderCostTile(cost, now = Date.now()) {
   if (!cost) return card('<p class="none">Data unavailable</p>');
-  const ratio = cost.unitsPerMerge;
+  const unmeasured = cost.units === 0;
+  const ratio = unmeasured ? null : cost.unitsPerMerge;
   const old = now - Date.parse(cost.generatedAt) > STALE_AFTER;
   const shown = ratio === null ? null : Number(fmt(ratio));  // the verdict follows the number shown
   const verdict = ratio === null ? '' : shown > COST_TARGET ? ` (above the ${COST_TARGET} target)` : ` (within the ${COST_TARGET} target)`;
-  const head = ratio === null ? '<div class="none">Data unavailable</div>'
-    : `<div class="stat num">${fmt(ratio)}<small>units per merge ${old ? `on ${cost.day}` : 'today'}, target ${COST_TARGET}${verdict}</small></div>`;
+  const head = '<p class="sub">Legacy-only coverage: Copilot CLI usage is excluded. This is not total fleet cost.</p>' +
+    (unmeasured ? '<div class="none">No legacy usage recorded; Copilot cost not measured</div>'
+    : ratio === null ? '<div class="none">Data unavailable</div>'
+    : `<div class="stat num">${fmt(ratio)}<small>units per merge ${old ? `on ${cost.day}` : 'today'}, target ${COST_TARGET}${verdict}</small></div>`);
   const roles = ['Lead', 'Chief', 'Builder', 'Reviewer'].filter((name) => cost.roles[name]).map((name) => {
     const r = cost.roles[name];
     return `<tr><th scope="row">${name}</th><td>${r.unitsPerMerge === null ? 'Data unavailable' : fmt(r.unitsPerMerge)}</td><td>${r.units}</td></tr>`;
   }).join('');
-  const share = cost.coordinationSharePct === null ? 'Data unavailable' : `${fmt(cost.coordinationSharePct)}%`;
+  const share = unmeasured || cost.coordinationSharePct === null
+    ? 'not measurable without recorded legacy units' : `${fmt(cost.coordinationSharePct)}% of recorded legacy units`;
   const max = Math.max(COST_TARGET * 1.25, ...cost.series.map((d) => d.unitsPerMerge ?? 0));
   const y = (v) => (112 - v / max * 100).toFixed(1);
   const split = (d) => d.roles && Object.keys(d.roles).length && Object.values(d.roles).every((r) => r.unitsPerMerge !== null);
@@ -83,9 +87,11 @@ export function renderCostTile(cost, now = Date.now()) {
   const roleCols = anySplit ? STACK.map((name) => `<th scope="col">${name}</th>`).join('') : '';
   const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
     cell(d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
+  const updated = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(cost.generatedAt)) + ' PT';
   return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
 <table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>
 ${chart}<details><summary>View as a table</summary><table><caption>Units per merge, last 7 days (Pacific days)</caption>
 <thead><tr><th scope="col">Date</th><th scope="col">Units per merge</th>${roleCols}</tr></thead><tbody>${rows}</tbody></table></details>
-<p class="sub">Claude Code and Codex units (Opus 15, others 1) over all merges of both repos.${old ? '' : ` Updated ${cost.generatedAt}.`}</p>`);
+<p class="sub">Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges or missing legacy data, not zero fleet cost.${old ? '' : ` Updated ${updated}.`}</p>`);
 }

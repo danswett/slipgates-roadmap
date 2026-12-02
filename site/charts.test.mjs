@@ -31,6 +31,7 @@ test('zero merges remain real zeroes without dividing by zero', () => {
   const html = renderCharts(stats);
   assert.match(html, /0<small>this hour, peak 0/);
   assert.match(html, /--h:0%/);
+  assert.match(html, /confirmed zero-merge days, not missing data/);
   assert.doesNotMatch(html, /NaN|Infinity|Data unavailable/);
 });
 
