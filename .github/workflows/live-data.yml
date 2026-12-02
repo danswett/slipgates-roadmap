@@ -1,0 +1,52 @@
+name: Live roadmap data
+on:
+  repository_dispatch:
+    types: [roadmap-refresh]
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: roadmap-live-data
+  cancel-in-progress: false
+jobs:
+  data:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/epic-dashboard/repo_dashboard.py --json-output roadmap.json --body-output "$RUNNER_TEMP/unused.md"
+          python -c "import json; from pathlib import Path; from datetime import datetime, timezone; p=Path('roadmap.json'); d=json.loads(p.read_text()); assert 'error' not in d and isinstance(d.get('stats'),dict); d['updatedAt']=datetime.now(timezone.utc).isoformat(); p.write_text(json.dumps(d))"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: roadmap-live-data
+          path: roadmap.json
+          retention-days: 1
+  publish:
+    needs: data
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: roadmap-live-data
+          path: data
+      - run: node tools/publish-live.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

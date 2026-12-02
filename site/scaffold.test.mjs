@@ -11,7 +11,7 @@ const assertLocalFreshnessScript = (html) => {
   assert.deepEqual([...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)].map(([script]) => script),
     ['<script type="module" src="live-counts.mjs"></script>']);
   assert.equal(html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1],
-    "default-src 'none'; script-src 'self'; connect-src https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'");
+    "default-src 'none'; script-src 'self'; connect-src https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/ https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'");
   assert.doesNotMatch(html, /<(?:link|img|iframe)\b[^>]*\b(?:src|href)=["'](?:https?:)?\/\//i);
 };
 
