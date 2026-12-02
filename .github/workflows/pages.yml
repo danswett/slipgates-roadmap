@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '3,18,33,48 * * * *'
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -24,7 +24,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # The last good roadmap-data (this workflow's newest successful run on main) supplies --previous, so a failed read of the
+      # Only validated main data is uploaded as roadmap-data-good. Its newest artifact supplies --previous
+      # even when another job failed or a newer run produced no data. A failed read of the
       # commits, CI or merge counts shows its last good value labelled Stale instead of Data unavailable. Best effort: with no
       # artifact (first run, expired after 1 day, a failed data job) the dashboard runs without it, as before. The file is only
       # data: the dashboard checks it (plain finite JSON, bounded depth and size) and ignores what it cannot use.
@@ -34,18 +35,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p previous
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
-          if [ -n "$run_id" ]; then gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name roadmap-data --dir previous; fi
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=roadmap-data-good&per_page=100" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty')
+          if [ -n "$run_id" ]; then gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name roadmap-data-good --dir previous; fi
       - name: Read public epics and statistics
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -f previous/roadmap.json ]; then set -- --previous previous/roadmap.json; else set --; fi
           python tools/epic-dashboard/repo_dashboard.py --json-output roadmap.json --body-output "$RUNNER_TEMP/dashboard.md" "$@"
-          python -c "import json; from pathlib import Path; from datetime import datetime, timezone; p = Path('roadmap.json'); d = json.loads(p.read_text()); d['updatedAt'] = datetime.now(timezone.utc).isoformat(); p.write_text(json.dumps(d))"
+          python -c "import json; from pathlib import Path; from datetime import datetime, timezone; p = Path('roadmap.json'); d = json.loads(p.read_text()); assert 'error' not in d and isinstance(d.get('stats'), dict); d['updatedAt'] = datetime.now(timezone.utc).isoformat(); p.write_text(json.dumps(d))"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: roadmap-data
+          name: roadmap-data-good
           path: roadmap.json
           retention-days: 1
   build:
@@ -64,7 +65,7 @@ jobs:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         continue-on-error: true
         with:
-          name: roadmap-data
+          name: roadmap-data-good
           path: data
       - name: Fetch public fleet counts
         continue-on-error: true
@@ -84,7 +85,7 @@ jobs:
           mkdir -p data
           curl --fail --silent --show-error --max-time 15 --max-filesize 16384 --output data/cost.tmp https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/cost.json
           mv data/cost.tmp data/cost.json
-      - run: node site/build.mjs data/roadmap.json _site
+      - run: node site/build.mjs data/roadmap.json _site --require-data
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
@@ -103,6 +104,13 @@ jobs:
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+  freshness:
+    needs: deploy
+    if: always() && !cancelled() && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/freshness.yml
   keepalive:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -112,4 +120,6 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/enable"
+        run: |
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/enable"
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/freshness.yml/enable"

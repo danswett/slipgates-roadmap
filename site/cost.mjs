@@ -1,8 +1,9 @@
 import { staleBadge } from './stale.mjs';
+import { MAX_AGE } from './freshness.mjs';
 // Cost per merge tile: the public aggregate cost.json (units per merge, units by role, coordination share, 7 days).
 // Aggregates only. Validated field by field; a bad or missing file is Data unavailable, an old one shows the shared Stale badge.
 export const COST_TARGET = 300;
-const STALE_AFTER = 3 * 3600000;
+const STALE_AFTER = MAX_AGE;
 const ROLES = ['Lead', 'Chief', 'Builder', 'Reviewer', 'Other'];
 const STACK = ['Builder', 'Reviewer', 'Chief', 'Lead', 'Other'];  // bottom to top, fixed; each role keeps one colour class (role-*) in style.css
 const SERIES_KEYS = ['day', 'units', 'merges', 'unitsPerMerge', 'coordinationSharePct'];

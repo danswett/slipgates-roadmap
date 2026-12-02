@@ -1,6 +1,26 @@
 # slipgates-roadmap
 Slipgates roadmap: epic progress, published to roadmap.slipgates.com
 
+Public agent-bridge epics, commits, issues and merge/throughput statistics are
+computed inside the scheduled Pages workflow, independently of any fleet VM.
+Pages refreshes at minutes 3/18/33/48; manual dispatch remains available.
+The token-free build refuses invalid/expired roadmap data instead of replacing
+the last good site with an unavailable page.
+
+Every published input has a source timestamp in `freshness.json`. The separate
+Roadmap freshness workflow runs at minutes 11/26/41/56 and after Pages, fails
+when any input is missing/invalid or older than 45 minutes, and creates,
+updates/reopens or closes one `Roadmap data stale` issue without comments.
+Tile badges use the same 45-minute threshold, including while a page stays open.
+GitHub schedules are best-effort: this removes the VM single point of failure
+for public data, not GitHub's scheduler as a shared dependency.
+
+People, cost and the counts-only export of private slipgates-fleet still come
+from the fleet producer. Its private counts cannot be replaced with this
+repository's scoped workflow token; no new credential is provisioned here.
+Old valid counts retain their original timestamp and a Stale badge, not a
+fresh zero. SRE owns producer/roster credential provisioning and watchdogs.
+
 `python tools/epic-dashboard/repo_dashboard.py` writes `dashboard.md` and `dashboard-data.json`;
 `--write` updates only agent-bridge #755's body, ignoring timestamp-only changes.
 Uses public epic labels, sub-issues, linked PRs and #696 order, then priority labels,

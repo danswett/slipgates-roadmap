@@ -54,14 +54,12 @@ test('missing, malformed, stale or non-allow-listed fleet data fails only its pa
   const counts = sample();
   const missing = { ...counts }; delete missing.commits;
   const missingBin = { ...counts }; delete missingBin.mergeHour23;
-  const placeholder = Object.fromEntries(Object.keys(counts).map((key) => [key, 0]));
-  Object.assign(placeholder, { schema: 1, generatedAt: '1970-01-01T00:00:00Z' });
-  for (const input of [undefined, '{', null, [], missing, missingBin, placeholder, { ...counts, schema: 2 },
+  for (const input of [undefined, '{', null, [], missing, missingBin, { ...counts, schema: 2 },
     { ...counts, prsMerged24h: 301 }, { ...counts, prsMerged14d: 106 }, { ...counts, mergeHour24: 0 },
     { ...counts, mergeHour00: 1.5 }, { ...counts, mergeDay00: -1 },
     ...['100', 1.5, -1, 100000001, true, null, {}].map((prsMergedTotal) => ({ ...counts, prsMergedTotal })),
     ...['4', 1.5, -1, 100000001, true, {}, []].map((issuesOpen) => ({ ...counts, issuesOpen })),
-    ...['not a time', null, new Date(Date.now() - 7201000).toISOString(),
+    ...['not a time', null,
       new Date(Date.now() + 3600000).toISOString()].map((generatedAt) => ({ ...counts, generatedAt }))]) {
     const { html, stderr } = render(input);
     assert.match(html, /Fleet counts unavailable/);
@@ -81,7 +79,7 @@ test('merged tile sums validated all-time counts and labels a legacy fleet file 
   const publicAt = combined.match(/data-generated-at="([^"]+)"/)?.[1];
   assert.ok(publicAt && combined.includes(`agent-bridge Updated at <time data-people-generated-at datetime="${publicAt}"`));
   assert.match(combined, /slipgates-fleet Updated at <time/);
-  for (const fleet of [sample(), undefined, { ...counts, generatedAt: '1970-01-01T00:00:00Z' }]) {
+  for (const fleet of [sample(), undefined]) {
     const partial = tile(render(fleet).html);
     assert.match(partial, /class="stat num">789<\/div>/);
     assert.match(partial, /17 in the last 24 h/);

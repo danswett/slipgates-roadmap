@@ -77,8 +77,8 @@ test('an old file shows the shared Stale badge with its own time and year; no fi
   assert.doesNotMatch(html, /Stale since|cost-stale/);
   assert.doesNotMatch(html, /<p class="sub">[^<]*<div/);  // a block inside a paragraph is invalid markup
   assert.match(html, /units per merge on 2026-11-23, target/);
-  assert.doesNotMatch(renderCostTile(validateCost(sample(), NOW), Date.parse('2026-11-23T20:05:11Z') + 3 * 3600000), /stale-badge/);  // exactly 3 h is still fresh
-  assert.match(renderCostTile(validateCost(sample(), NOW), Date.parse('2026-11-23T20:05:11Z') + 3 * 3600000 + 1000), /stale-badge/);
+  assert.doesNotMatch(renderCostTile(validateCost(sample(), NOW), Date.parse('2026-11-23T20:05:11Z') + 45 * 60000), /stale-badge/);
+  assert.match(renderCostTile(validateCost(sample(), NOW), Date.parse('2026-11-23T20:05:11Z') + 45 * 60000 + 1000), /class="stale-badge">Stale/);
   assert.match(renderCostTile(undefined, NOW), /Data unavailable/);
   assert.doesNotMatch(renderCostTile(undefined, NOW), /stale-badge/);
 });
