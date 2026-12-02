@@ -44,6 +44,8 @@ export function validateCost(value, now = Date.now()) {
 
 const card = (body) => `<section class="card cost" aria-labelledby="h-cost"><h2 id="h-cost">Cost per merge</h2>${body}</section>`;
 const fmt = (n) => Number(n.toFixed(1)).toString();
+const pacific = (at) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(at)) + ' PT';
 
 export function renderCostTile(cost, now = Date.now()) {
   if (!cost) return card('<p class="none">Data unavailable</p>');
@@ -87,11 +89,9 @@ export function renderCostTile(cost, now = Date.now()) {
   const roleCols = anySplit ? STACK.map((name) => `<th scope="col">${name}</th>`).join('') : '';
   const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
     cell(d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
-  const updated = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(cost.generatedAt)) + ' PT';
   return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
 <table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>
 ${chart}<details><summary>View as a table</summary><table><caption>Units per merge, last 7 days (Pacific days)</caption>
 <thead><tr><th scope="col">Date</th><th scope="col">Units per merge</th>${roleCols}</tr></thead><tbody>${rows}</tbody></table></details>
-<p class="sub">Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges or missing legacy data, not zero fleet cost.${old ? '' : ` Updated ${updated}.`}</p>`);
+<p class="sub">Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges or missing legacy data, not zero fleet cost.${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
 }
