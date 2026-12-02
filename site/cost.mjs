@@ -1,8 +1,9 @@
 import { staleBadge } from './stale.mjs';
+import { MAX_AGE, inputBadge } from './freshness.mjs';
 // Cost per merge tile: the public aggregate cost.json (units per merge, units by role, coordination share, 7 days).
 // Aggregates only. Validated field by field; a bad or missing file is Data unavailable, an old one shows the shared Stale badge.
 export const COST_TARGET = 300;
-const STALE_AFTER = 3 * 3600000;
+const STALE_AFTER = MAX_AGE;
 const ROLES = ['Lead', 'Chief', 'Builder', 'Reviewer', 'Other'];
 const STACK = ['Builder', 'Reviewer', 'Chief', 'Lead', 'Other'];  // bottom to top, fixed; each role keeps one colour class (role-*) in style.css
 const SERIES_KEYS = ['day', 'units', 'merges', 'unitsPerMerge', 'coordinationSharePct'];
@@ -83,7 +84,7 @@ export function renderCostTile(cost, now = Date.now()) {
   const roleCols = anySplit ? STACK.map((name) => `<th scope="col">${name}</th>`).join('') : '';
   const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
     cell(d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
-  return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
+  return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : inputBadge(cost.generatedAt, now)}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
 <table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>
 ${chart}<details><summary>View as a table</summary><table><caption>Units per merge, last 7 days (Pacific days)</caption>
 <thead><tr><th scope="col">Date</th><th scope="col">Units per merge</th>${roleCols}</tr></thead><tbody>${rows}</tbody></table></details>
