@@ -69,7 +69,7 @@ const content = reason
 <div class="grid tiles" aria-label="Totals">${tile('Commits', number(stats?.commits?.total) + staleBadge(stats?.commits) + '<div class="sub">on main, all time</div>', stats?.commits?.stale_since !== undefined ? false : inputs.commits)}
 ${tile('Pull requests merged', mergedTile() + staleBadge(stats?.merges, stats?.pull_requests), stats?.merges?.stale_since !== undefined || stats?.pull_requests?.stale_since !== undefined ? false : inputs.merges)}
 ${tile('Issues resolved', `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div>` + ([issues?.resolved, issues?.total].every(Number.isSafeInteger) && issues.resolved >= 0 && issues.total >= issues.resolved ? bar(issues.resolved, issues.total, 'Issues resolved', true) : ''))}
-${tile('People at work', peopleTile(), false)}</div><div class="grid">${renderCostTile(costCounts)}</div>${renderCharts(stats, timestamp)}
+${tile('People at work', peopleTile(), false)}</div><div class="grid" data-cost-generated-at="${escape(costCounts?.generatedAt ?? '')}">${renderCostTile(costCounts)}</div>${renderCharts(stats, timestamp)}
 <section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(inputs.epics)}<ul class="epics">${renderEpics(epics, escape)}</ul></section>${renderBlockers(epics, escape)}${renderNeedsBlocker(epics, escape)}`;
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'freshness.json'), JSON.stringify({ schema: 1, inputs }));

@@ -50,6 +50,17 @@ test('all published inputs use one inclusive 45-minute threshold, including open
   assert.equal(times.commits, 'old');
   assert.equal(times.merges, null);
 });
+test('the cost heading gains one age-aware badge without duplicating an existing stale warning', () => {
+  let inserted;
+  const heading = { insertAdjacentHTML: (_where, html) => { inserted = html; } };
+  const cost = { dataset: { costGeneratedAt: at }, querySelector: selector => selector === '#h-cost' ? heading : inserted };
+  const root = { querySelectorAll: () => [], querySelector: () => cost };
+  updatePeopleFreshness(root, now + MAX_AGE + 1);
+  assert.match(inserted, /role="status">Stale/);
+  const first = inserted;
+  updatePeopleFreshness(root, now);
+  assert.equal(inserted, first, 'do not insert a duplicate badge');
+});
 test('the monitor creates, updates, closes and reopens one issue, failing stale runs without comments', async () => {
   let issue, writes = [], data = manifest(), broken = false;
   const request = async () => { if (broken) throw new Error('offline'); return new Response(JSON.stringify(data)); };
