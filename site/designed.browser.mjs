@@ -52,7 +52,9 @@ test('designed roadmap renders on phone and desktop without outside requests', {
         if (fixtureMode === 'blocked') { expectedFailures.add(networkId); void send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); }
         else {
           const sample = request.url.includes('/live-data/') ? { ...value, updatedAt: publicAt ?? value.updatedAt, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], commits: { total: publicAt ? 999 : 456 } } } }
-            : request.url.includes('/cost.json') ? null
+            : request.url.includes('/cost.json') ? { schema: 1, generatedAt: fixtureAt.replace(/\.\d{3}Z$/, 'Z'), day: value.updatedAt.slice(0, 10),
+              units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null, roles: {},
+              series: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.parse(value.updatedAt.slice(0, 10)) - (6 - i) * 86400000).toISOString().slice(0, 10), units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null })) }
             : request.url.includes('/people-at-work.json') ? { schema: 1, generatedAt: fixtureAt, builders: 7, reviewers: 4 }
             : { schema: 1, generatedAt: fixtureAt, issuesOpen: 4, issuesResolved: 9, commits: 12345, prsMerged24h: 0, prsMerged14d: 0, prsMergedTotal: 99,
               ...Object.fromEntries(['Hour', 'Day'].flatMap(unit => Array.from({ length: unit === 'Hour' ? 24 : 14 }, (_, i) => [`merge${unit}${String(i).padStart(2, '0')}`, 0]))) };
@@ -122,6 +124,10 @@ test('designed roadmap renders on phone and desktop without outside requests', {
             await evaluate("globalThis.savedHeading = document.querySelector('h1'); import('./live-counts.mjs').then(m => m.refreshLivePublic(document))");
             assert.equal(await evaluate("document.querySelector('.tiles .card .stat').textContent"), '999');
             assert.equal(await evaluate("savedHeading === document.querySelector('h1')"), true, 'updates in place without navigation');
+            await evaluate("globalThis.costDetails = document.querySelector('[aria-labelledby=\"h-cost\"] details'); costDetails.open = true; globalThis.pollReplies = []; globalThis.pollPending = import('./live-counts.mjs').then(m => m.refreshLiveCounts(document, (url, options) => new Promise(resolve => pollReplies.push(() => resolve(fetch(url, options)))), true)); new Promise(resolve => setTimeout(resolve, 0))");
+            assert.equal(await evaluate("document.querySelector('.people .stat').textContent === '7' && document.querySelector('[data-live-merged] .stat').textContent === '199' && costDetails === document.querySelector('[aria-labelledby=\"h-cost\"] details') && costDetails.open"), true, 'an in-flight poll does not blank or collapse good tiles');
+            await evaluate("pollReplies.forEach(reply => reply()); pollPending");
+            assert.equal(await evaluate("costDetails === document.querySelector('[aria-labelledby=\"h-cost\"] details') && costDetails.open"), true, 'unchanged cost keeps its disclosure DOM and open state');
             await evaluate(`Date.now = () => ${producerAt + 12000}; document.dispatchEvent(new Event('visibilitychange'))`);
             assert.match(await evaluate("document.querySelector('header .stamp time').textContent"), /11 s ago .* PT/);
             publicAt = undefined;

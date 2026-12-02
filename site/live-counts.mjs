@@ -7,6 +7,13 @@ import { applyRoadmap, updateLiveAge } from './live-public.mjs';
 const source = 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/';
 const unavailable = '<div class="none">Unavailable</div>';
 const active = new WeakMap();
+const rendered = new WeakMap(), liveFleet = new WeakMap();
+function replace(target, html) {
+  if (rendered.get(target) === html) return;
+  const opened = [...(target.querySelectorAll?.('details') ?? [])].map(details => details.open);
+  target.innerHTML = html; rendered.set(target, html);
+  [...(target.querySelectorAll?.('details') ?? [])].forEach((details, i) => { details.open = opened[i] ?? false; });
+}
 async function readBounded(response, limit = 65536) {
   if (!response.ok || !response.body) throw new Error('Public counts unavailable');
   const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -23,13 +30,16 @@ async function readBounded(response, limit = 65536) {
   } finally { await reader.cancel(); }
 }
 
-export async function refreshLiveCounts(root, request = globalThis.fetch) {
+export async function refreshLiveCounts(root, request = globalThis.fetch, preserve = false) {
   active.get(root)?.forEach(controller => controller.abort());
   const controllers = []; active.set(root, controllers);
   const merged = root.querySelector('[data-live-merged]');
   const total = Number(merged?.dataset.total), recent = Number(merged?.dataset.recent);
   const publicGeneratedAt = merged?.dataset.generatedAt;
-  if (merged) merged.innerHTML = renderMergedCounts(total, recent, undefined, publicGeneratedAt);
+  if (!preserve) {
+    liveFleet.delete(root);
+    if (merged) { rendered.delete(merged); replace(merged, renderMergedCounts(total, recent, undefined, publicGeneratedAt)); }
+  }
   await Promise.all([
     ['people', 'people-at-work.json', validatePeopleCounts, renderPeopleCounts],
     ['fleet', 'fleet-counts.json', validateFleetCounts, renderFleetCounts],
@@ -38,7 +48,7 @@ export async function refreshLiveCounts(root, request = globalThis.fetch) {
     const target = kind === 'cost' ? root.querySelector('[aria-labelledby="h-cost"]')?.parentElement : root.querySelector(`[data-live-counts="${kind}"]`);
     if (!target) return;
     const fallback = kind === 'fleet' ? renderFleetCounts() : kind === 'cost' ? renderCostTile() : unavailable;
-    target.innerHTML = fallback;
+    if (!preserve) { rendered.delete(target); replace(target, fallback); }
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
     controllers.push(controller);
     try {
@@ -47,14 +57,21 @@ export async function refreshLiveCounts(root, request = globalThis.fetch) {
       const value = validate(await readBounded(response), Date.now(), Infinity);
       if (active.get(root) !== controllers) return;
       if (!value) throw new Error('Public counts invalid');
-      target.innerHTML = render(value);
+      replace(target, render(value));
       if (kind === 'cost') target.dataset.costGeneratedAt = value.generatedAt;
-      if (kind === 'fleet' && merged) merged.innerHTML = renderMergedCounts(total, recent, value, publicGeneratedAt);
+      if (kind === 'fleet') {
+        liveFleet.set(root, value);
+        if (merged) replace(merged, renderMergedCounts(total, recent, value, publicGeneratedAt));
+      }
       target.dataset.liveState = 'ready';
     } catch {
       if (active.get(root) !== controllers) return;
       console.error('Live counts unavailable.');
-      target.innerHTML = fallback;
+      replace(target, fallback);
+      if (kind === 'fleet') {
+        liveFleet.delete(root);
+        if (merged) replace(merged, renderMergedCounts(total, recent, undefined, publicGeneratedAt));
+      }
       target.dataset.liveState = 'unavailable';
     } finally { clearTimeout(timer); controller.abort(); updatePeopleFreshness(root); }
   }));
@@ -66,7 +83,7 @@ export async function refreshLivePublic(root, request = globalThis.fetch) {
   try {
     const response = await request(`https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/roadmap.json?t=${Date.now()}`,
       { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal: controller.signal });
-    applyRoadmap(root, await readBounded(response, 1048576));
+    applyRoadmap(root, await readBounded(response, 1048576), liveFleet.get(root));
   } catch {
     console.error('Live roadmap unavailable; retaining original source times.');
   } finally { clearTimeout(timer); controller.abort(); }
@@ -74,14 +91,14 @@ export async function refreshLivePublic(root, request = globalThis.fetch) {
 
 if (typeof document !== 'undefined') {
   let running = false;
-  const refresh = async () => {
+  const refresh = async (preserve = false) => {
     if (running) return;
     running = true;
-    try { await refreshLivePublic(document); await refreshLiveCounts(document); }
+    try { await refreshLivePublic(document); await refreshLiveCounts(document, globalThis.fetch, preserve); }
     finally { running = false; }
   };
   void refresh();
-  setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
+  setInterval(() => { if (!document.hidden) void refresh(true); }, 30000);
   const update = () => { updatePeopleFreshness(document); updateLiveAge(document); };
   setInterval(update, 1000);
   document.addEventListener('visibilitychange', update);

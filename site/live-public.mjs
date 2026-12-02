@@ -22,7 +22,7 @@ export function updateLiveAge(root, now = Date.now()) {
   time.textContent = `${age} ago (${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(time.dateTime))} PT)`;
 }
-export function applyRoadmap(root, value) {
+export function applyRoadmap(root, value, fleet) {
   if (!validRoadmap(value)) throw new Error('Public roadmap invalid');
   const time = root.querySelector('header .stamp time'), cards = root.querySelectorAll('.tiles .card');
   if (!time || cards.length !== 4 || Date.parse(value.updatedAt) <= Date.parse(time.dateTime)) return false;
@@ -43,7 +43,7 @@ export function applyRoadmap(root, value) {
   const carried = [stats.merges?.stale_since, stats.pull_requests?.stale_since].filter(stamp => stamp !== undefined);
   const publicAt = !carried.length ? at : carried.every(stamp => typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)))
     ? carried.sort((a, b) => Date.parse(a) - Date.parse(b))[0] : '';
-  tile(1, `<div data-live-merged data-total="${count(stats.prsMergedTotal)}" data-recent="${count(stats.merges?.last_24_hours)}" data-generated-at="${escape(publicAt)}">${renderMergedCounts(stats.prsMergedTotal, stats.merges?.last_24_hours, undefined, publicAt)}</div>`, publicAt);
+  tile(1, `<div data-live-merged data-total="${count(stats.prsMergedTotal)}" data-recent="${count(stats.merges?.last_24_hours)}" data-generated-at="${escape(publicAt)}">${renderMergedCounts(stats.prsMergedTotal, stats.merges?.last_24_hours, fleet, publicAt)}</div>`, publicAt);
   const issues = stats.issues?.counts;
   const issueBar = whole(issues?.resolved) && whole(issues?.total) && issues.total >= issues.resolved
     ? `<div class="bar sm" role="progressbar" aria-label="Issues resolved" aria-valuemin="0" aria-valuemax="${issues.total}" aria-valuenow="${issues.resolved}" aria-valuetext="${issues.resolved} of ${issues.total} resolved"><i style="--p:${issues.total ? Math.round(issues.resolved / issues.total * 100) : 0}%"></i></div>` : '';
