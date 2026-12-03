@@ -33,7 +33,7 @@ function page() {
     querySelector: () => el(), querySelectorAll: () => [], replaceWith() { changed.push(name); },
     ownerDocument: { activeElement: null, createElement: () => ({ content: { firstElementChild: el(name) } }) } }, extra);
   const time = { dateTime: new Date(Date.now() - 120000).toISOString(), textContent: '' };
-  const cards = [0, 1, 2, 3].map(() => ({ innerHTML: '', querySelector: () => ({ outerHTML: '<h2>T</h2>' }) }));
+  const cards = [0, 1, 2, 3, 4].map(() => ({ innerHTML: '', querySelector: () => ({ outerHTML: '<h2>T</h2>' }) }));
   const list = el('epics', { parentElement: el() });
   Object.defineProperty(list, 'innerHTML', { set() { changed.push('epics'); } });
   const parts = { 'header .stamp time': time, '.charts': el('charts'), '.epics': list, '[aria-labelledby="h-bl"]': el('blockers'),
@@ -44,8 +44,10 @@ function page() {
 test('carried commits and merges keep the failed-read badge while their source time is still fresh', () => {
   const { root, cards } = page(), since = new Date(Date.now() - 300000).toISOString();
   const stats = { commits: { total: 5, stale_since: since }, merges: { last_24_hours: 2, stale_since: since }, prsMergedTotal: 9,
-    issues: { counts: { total: 3, resolved: 1 } } };
+    issues: { counts: { total: 3, resolved: 1 } }, followups: { openItems: 4, openedLast7Days: 1, oldestDays: 2 } };
   assert.equal(applyRoadmap(root, { ...value(), stats: { 'danswett/agent-bridge': stats } }), true);
+  assert.match(cards[2].innerHTML, /All issues, not planned completion/);
+  assert.match(cards[3].innerHTML, /4<small>open follow-up items<\/small>/);
   for (const card of cards.slice(0, 2)) {
     assert.match(card.innerHTML, /<span class="stale-badge">Stale<\/span><div class="sub">Last good value from [^<]+ PT<\/div>/);
     assert.equal(card.innerHTML.match(/class="stale-badge"/g).length, 1, 'one failed-read badge per tile');

@@ -1,6 +1,18 @@
 # slipgates-roadmap
 Slipgates roadmap: epic progress, published to roadmap.slipgates.com
 
+Completion percentages and progress bars measure planned epic child slices only,
+not the repository-wide issue count. Follow-up debt is a separate tile: open
+items, items opened in the last 7 days, and oldest age in whole days. The existing
+case-insensitive `Follow-up` / `Follow-ups` title prefix identifies debt; those
+issues are excluded from planned slices even when attached to an epic. An open
+follow-up issue with a task list contributes its unchecked items (including
+rolling epic/area checklists); an unstructured issue contributes one item.
+Item ages and the rolling window use the containing issue's creation time,
+not an inferred checklist-item date. Missing debt data says Data unavailable.
+The existing batched issue totals query supplies debt fields and pages within
+the same shared request budget; no per-issue debt requests are made.
+
 Public agent-bridge epics, commits, issues and merge/throughput statistics are
 computed inside the scheduled Pages workflow, independently of any fleet VM.
 Pages refreshes at minutes 3/18/33/48; manual dispatch remains available.

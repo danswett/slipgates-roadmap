@@ -5,6 +5,7 @@ import { inputBadge, isFresh } from './freshness.mjs';
 import { staleBadge } from './stale.mjs';
 import { renderPeopleCounts } from './people-at-work.mjs';
 import { renderCostTile } from './cost.mjs';
+import { renderFollowups } from './followups.mjs';
 
 export const heroIntro = '<h1>Where Slipgates stands</h1><p class="lede">Progress on each epic, and how fast the work is landing. Public repository data only.</p>';
 export const clock = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2.5"/></svg>';
@@ -37,9 +38,10 @@ function keep(el, html, inner = false, sumHtml = html) {
   return next;
 }
 // The empty sections a page deployed without data lacks; applyRoadmap fills them like a built page.
+const heroBar = '<div class="row"><span class="big num"></span><span class="lbl"></span></div><div class="bar" role="progressbar" aria-label="All epics" aria-valuemin="0"><i></i></div>';
 const skeleton = () => `<section class="hero">${heroIntro}
-<div class="hero-bar"><div class="row"><span class="big num"></span><span class="lbl"></span></div><div class="bar" role="progressbar" aria-label="All epics" aria-valuemin="0"><i></i></div></div></section>
-<div class="grid tiles" aria-label="Totals">${['Commits', 'Pull requests merged', 'Issues resolved'].map(title => `<div class="card"><h2>${title}</h2></div>`).join('\n')}
+<div class="hero-bar">${heroBar}</div></section>
+<div class="grid tiles" aria-label="Totals">${['Commits', 'Pull requests merged', 'Issues resolved', 'Follow-up debt'].map(title => `<div class="card"><h2>${title}</h2></div>`).join('\n')}
 <div class="card"><h2>People at work</h2><div data-live-counts="people">${renderPeopleCounts()}</div></div></div><div class="grid">${renderCostTile()}</div><div class="grid charts"></div>
 <section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}<ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
 export function validRoadmap(value, now = Date.now()) {
@@ -62,7 +64,7 @@ export function applyRoadmap(root, value, fleet) {
   if (!validRoadmap(value)) throw new Error('Public roadmap invalid');
   let time = root.querySelector('header .stamp time'), cards = root.querySelectorAll('.tiles .card');
   if (!time || Date.parse(value.updatedAt) <= Date.parse(time.dateTime)) return false;
-  if (cards.length !== 4) {
+  if (cards.length !== 5) {
     // A page deployed without data (an unavailable build) recovers from the first valid newer snapshot.
     const hero = root.querySelector('main > .hero');
     if (cards.length || !hero) return false;
@@ -74,11 +76,16 @@ export function applyRoadmap(root, value, fleet) {
   const epics = value.epics.filter(e => !e.repository || e.repository === 'danswett/agent-bridge');
   const done = epics.reduce((n, e) => n + e.closed, 0), total = epics.reduce((n, e) => n + e.closed + e.open, 0);
   const percent = total ? Math.round(done / total * 100) : 0;
-  root.querySelector('.hero-bar .big').textContent = `${percent}%`;
-  root.querySelector('.hero-bar .lbl').textContent = `${done} of ${total} planned slices done across ${epics.length} epics`;
-  const bar = root.querySelector('.hero-bar [role="progressbar"]');
-  bar.setAttribute('aria-valuemax', total); bar.setAttribute('aria-valuenow', done);
-  bar.setAttribute('aria-valuetext', `${done} of ${total} slices done`); bar.querySelector('i').style.setProperty('--p', `${percent}%`);
+  const heroBarEl = root.querySelector('.hero-bar');
+  if (!total) heroBarEl.innerHTML = '<p class="none">No slices planned</p>';
+  else {
+    if (!heroBarEl.querySelector('.big')) heroBarEl.innerHTML = heroBar;
+    heroBarEl.querySelector('.big').textContent = `${percent}%`;
+    heroBarEl.querySelector('.lbl').textContent = `${done} of ${total} planned slices done across ${epics.length} epics`;
+    const bar = heroBarEl.querySelector('[role="progressbar"]');
+    bar.setAttribute('aria-valuemax', total); bar.setAttribute('aria-valuenow', done);
+    bar.setAttribute('aria-valuetext', `${done} of ${total} slices done`); bar.querySelector('i').style.setProperty('--p', `${percent}%`);
+  }
   // A carried value (stale_since) always shows the failed-read badge with its last good time; the age badge covers the rest.
   const tile = (index, html, generatedAt, carried) => {
     const card = cards[index];
@@ -91,10 +98,8 @@ export function applyRoadmap(root, value, fleet) {
     ? carried.sort((a, b) => Date.parse(a) - Date.parse(b))[0] : '';
   tile(1, `<div data-live-merged data-total="${count(stats.prsMergedTotal)}" data-recent="${count(stats.merges?.last_24_hours)}" data-generated-at="${escape(publicAt)}">${renderMergedCounts(stats.prsMergedTotal, stats.merges?.last_24_hours, fleet, publicAt)}</div>${staleBadge(stats.merges, stats.pull_requests)}`,
     publicAt, carried.length > 0);
-  const issues = stats.issues?.counts;
-  const issueBar = whole(issues?.resolved) && whole(issues?.total) && issues.total >= issues.resolved
-    ? `<div class="bar sm" role="progressbar" aria-label="Issues resolved" aria-valuemin="0" aria-valuemax="${issues.total}" aria-valuenow="${issues.resolved}" aria-valuetext="${issues.resolved} of ${issues.total} resolved"><i style="--p:${issues.total ? Math.round(issues.resolved / issues.total * 100) : 0}%"></i></div>` : '';
-  tile(2, `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div>${issueBar}`, at);
+  tile(2, `<div class="stat num">${count(stats.issues?.counts?.resolved)}<small>of ${count(stats.issues?.counts?.total)}</small></div><div class="sub">All issues, not planned completion</div>`, at);
+  tile(3, renderFollowups(stats.followups), at, !stats.followups);
   // The sum covers the charts without their source-time badges, so a newer snapshot with the same numbers keeps the subtree.
   const charts = keep(root.querySelector('.charts'), renderCharts(stats, at), false, renderCharts(stats));
   // An empty time marks a missing input; it stays Stale.

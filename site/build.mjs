@@ -10,6 +10,7 @@ import { readPeopleCounts, readFleetCounts, readCostFile } from './counts-files.
 import { renderCostTile } from './cost.mjs';
 import { digest, stamped, heroIntro, clock } from './live-public.mjs';
 import { MAX_AGE, inputBadge, inputTimes } from './freshness.mjs';
+import { renderFollowups } from './followups.mjs';
 
 // --require-data (the Pages build): refuse to publish the unavailable page, so the last good page stays live.
 const args = process.argv.slice(2), requireData = args.includes('--require-data');
@@ -53,7 +54,7 @@ const glyph = (body) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentCol
 const warn = glyph('<path d="M10 3l7.5 13h-15zM10 8.5v3.5M10 14.5v.01"/>');
 const mark = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8L13 8C10.791 8 9 9.791 9 12L6 12C6 8.134 9.134 5 13 5L21 5ZM3 16L11 16C13.209 16 15 14.209 15 12L18 12C18 15.866 14.866 19 11 19L3 19Z" fill="currentColor"/></svg>';
 const percent = (done, total) => total ? Math.round(done / total * 100) : 0;
-const bar = (done, total, label, small = false) => `<div class="bar${small ? ' sm' : ''}" role="progressbar" aria-label="${escape(label)}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-valuetext="${done} of ${total} ${label === 'Issues resolved' ? 'resolved' : 'slices done'}"><i style="--p:${percent(done, total)}%"></i></div>`;
+const bar = (done, total, label) => `<div class="bar" role="progressbar" aria-label="${escape(label)}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-valuetext="${done} of ${total} slices done"><i style="--p:${percent(done, total)}%"></i></div>`;
 const epics = reason ? [] : value.epics.filter((e) => !e.repository || e.repository === 'danswett/agent-bridge');
 const done = epics.reduce((n, e) => n + e.closed, 0), total = epics.reduce((n, e) => n + e.closed + e.open, 0);
 const tile = (title, body, at = timestamp) => `<div class="card"><h2>${title}</h2>${at === false ? '' : inputBadge(at)}${body}</div>`;
@@ -66,17 +67,18 @@ const stamp = `<span class="stamp${reason ? ' stale' : ''}">${reason ? warn : cl
 const content = reason
   ? `<section class="hero"><h1>Data unavailable</h1><p class="lede">The roadmap could not read its data at ${time}. It tries again every few minutes. Nothing is lost.</p>${stale ? `<p class="lede">The last good update was at ${time}.</p>` : ''}</section>`
   : `<section class="hero">${heroIntro}
-<div class="hero-bar"><div class="row"><span class="big num">${percent(done, total)}%</span><span class="lbl">${done} of ${total} planned slices done across ${epics.length} epics</span></div>${bar(done, total, 'All epics')}</div></section>
+<div class="hero-bar">${total ? `<div class="row"><span class="big num">${percent(done, total)}%</span><span class="lbl">${done} of ${total} planned slices done across ${epics.length} epics</span></div>${bar(done, total, 'All epics')}` : '<p class="none">No slices planned</p>'}</div></section>
 <div class="grid tiles" aria-label="Totals">${tile('Commits', number(stats?.commits?.total) + staleBadge(stats?.commits) + '<div class="sub">on main, all time</div>', stats?.commits?.stale_since !== undefined ? false : inputs.commits)}
 ${tile('Pull requests merged', mergedTile() + staleBadge(stats?.merges, stats?.pull_requests), stats?.merges?.stale_since !== undefined || stats?.pull_requests?.stale_since !== undefined ? false : inputs.merges)}
-${tile('Issues resolved', `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div>` + ([issues?.resolved, issues?.total].every(Number.isSafeInteger) && issues.resolved >= 0 && issues.total >= issues.resolved ? bar(issues.resolved, issues.total, 'Issues resolved', true) : ''))}
+${tile('Issues resolved', `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div><div class="sub">All issues, not planned completion</div>`)}
+${tile('Follow-up debt', renderFollowups(stats?.followups), stats?.followups ? timestamp : false)}
 ${tile('People at work', peopleTile(), false)}</div><div class="grid" data-cost-generated-at="${escape(costCounts?.generatedAt ?? '')}">${renderCostTile(costCounts)}</div>${stamped(renderCharts(stats, timestamp), renderCharts(stats))}
 <section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(inputs.epics)}<ul class="epics" data-sum="${digest(epicsHtml)}">${epicsHtml}</ul></section>${stamped(renderBlockers(epics, escape))}${stamped(renderNeedsBlocker(epics, escape))}`;
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'freshness.json'), JSON.stringify({ schema: 1, inputs }));
 for (const asset of ['tokens.css', 'style.css', 'blockers.css', 'fonts', 'freshness.mjs', 'people-freshness.mjs', 'live-counts.mjs', 'people-at-work.mjs', 'fleet-counts.mjs']) cpSync(fileURLToPath(new URL(asset, import.meta.url)), join(out, asset), { recursive: true });
 writeFileSync(join(out, 'CNAME'), 'roadmap.slipgates.com\n');
-for (const asset of ['live-public.mjs', 'epics.mjs', 'charts.mjs', 'cost.mjs', 'stale.mjs'])
+for (const asset of ['live-public.mjs', 'epics.mjs', 'charts.mjs', 'cost.mjs', 'stale.mjs', 'followups.mjs'])
   cpSync(fileURLToPath(new URL(asset, import.meta.url)), join(out, asset));
 writeFileSync(join(out, 'index.html'), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
