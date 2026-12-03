@@ -8,6 +8,21 @@ const fleet = () => ({ schema: 1, generatedAt: new Date().toISOString(), issuesO
   issuesResolved: 9, commits: 12345, prsMerged24h: 0, prsMerged14d: 0, prsMergedTotal: 99,
   ...Object.fromEntries(['Hour', 'Day'].flatMap((unit) => Array.from({ length: unit === 'Hour' ? 24 : 14 },
     (_, i) => [`merge${unit}${String(i).padStart(2, '0')}`, 0]))) });
+const cost = (units = 3) => {
+  const day = new Date().toISOString().slice(0, 10), generatedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return { schema: 1, generatedAt, day, units, merges: 1, unitsPerMerge: units, coordinationSharePct: null, roles: {},
+    series: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.parse(day) - (6 - i) * 86400000).toISOString().slice(0, 10),
+      units, merges: 1, unitsPerMerge: units, coordinationSharePct: null })) };
+};
+function allTiles() {
+  const merged = { dataset: { total: '100', recent: '17', generatedAt: people().generatedAt }, innerHTML: '' };
+  const root = page(merged), select = root.querySelector;
+  root.targets.cost = { innerHTML: 'LAST_GOOD_VALUE', dataset: {} };
+  root.querySelector = selector => selector === '[aria-labelledby="h-cost"]' ? { parentElement: root.targets.cost } : select(selector);
+  const values = { people: people(), fleet: fleet(), cost: cost() };
+  const read = async url => new Response(JSON.stringify(values[url.includes('/cost.json') ? 'cost' : url.includes('/people-at-work.json') ? 'people' : 'fleet']));
+  return { root, merged, values, read };
+}
 function page(merged) {
   const targets = { people: { innerHTML: 'LAST_GOOD_VALUE', dataset: {} }, fleet: { innerHTML: 'LAST_GOOD_VALUE', dataset: {} } };
   return { targets, querySelector: (selector) => selector === '[data-live-merged]' ? merged : targets[selector.match(/data-live-counts="(people|fleet)"/)?.[1]] ?? null,
@@ -113,7 +128,7 @@ test('blocked fleet rereads reset baked merged totals to public-only and show fl
   assert.match(reload.targets.people.innerHTML, />7<\/div>/);
 });
 
-test('invalid, blocked and oversized data cannot retain a last good value or leak rejected text', async (t) => {
+test('invalid, blocked and oversized first reads cannot trust baked markup or leak rejected text', async (t) => {
   const logs = []; t.mock.method(console, 'error', (line) => logs.push(line));
   const marker = 'PRIVATE_VIEW_CANARY', valid = JSON.stringify(people());
   for (const body of ['{', JSON.stringify({ ...people(), privateName: marker }),
@@ -132,7 +147,7 @@ test('invalid, blocked and oversized data cannot retain a last good value or lea
   assert.match(root.targets.people.innerHTML, />7<\/div>/, 'the 64 KB boundary is inclusive');
 });
 
-test('ten-second deadlines abort both reads and leave unavailable rather than a prior value', async (t) => {
+test('ten-second deadlines abort both first reads and leave unavailable rather than baked markup', async (t) => {
   t.mock.method(console, 'error', () => {});
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const root = page(), signals = [];
@@ -154,6 +169,87 @@ test('a late response from before page resume cannot replace the newer unavailab
   await refreshLiveCounts(root, async () => { throw new Error('blocked'); });
   replies.forEach(reply => reply()); await old;
   for (const target of Object.values(root.targets)) assert.match(target.innerHTML, /unavailable/i);
+});
+
+for (const mode of ['network', 'non-200', 'invalid shape', 'invalid JSON', 'oversized', 'timeout']) {
+  test(`good then ${mode} keeps every tile and merged totals Stale until recovery`, async t => {
+    t.mock.method(console, 'error', () => {});
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { root, merged, values, read } = allTiles();
+    await refreshLiveCounts(root, read);
+    const before = Object.fromEntries(Object.entries(root.targets).map(([kind, target]) => [kind, target.innerHTML]));
+    const pending = refreshLiveCounts(root, async (url, { signal }) => {
+      if (mode === 'network') throw new Error('PRIVATE_CANARY');
+      if (mode === 'timeout') return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true }));
+      if (mode === 'non-200') return new Response((await read(url)).body, { status: 503 });
+      if (mode === 'invalid JSON') return new Response('{');
+      if (mode === 'oversized') return new Response(' '.repeat(65537));
+      const value = await (await read(url)).json();
+      return new Response(JSON.stringify({ ...value, privateName: 'PRIVATE_CANARY' }));
+    }, true);
+    for (const [kind, target] of Object.entries(root.targets)) assert.equal(target.innerHTML, before[kind], 'pending reads keep the displayed value');
+    if (mode === 'timeout') t.mock.timers.tick(10000);
+    await pending;
+    for (const [kind, target] of Object.entries(root.targets)) {
+      assert.equal(target.dataset.liveState, 'stale', kind);
+      assert.ok(target.innerHTML.includes(before[kind].includes('</h2>') ? before[kind].split('</h2>')[1] : before[kind]), kind);
+      assert.match(target.innerHTML, /class="stale-badge">Stale/);
+      assert.ok(target.innerHTML.includes(`data-live-counts-age datetime="${values[kind].generatedAt}"`), kind);
+      assert.match(target.innerHTML, /\d+ s ago .* PT/);
+      assert.doesNotMatch(target.innerHTML, /PRIVATE_CANARY|LAST_GOOD_VALUE/);
+    }
+    assert.match(merged.innerHTML, /class="stat num">199<\/div>/);
+    assert.match(merged.innerHTML, /class="stale-badge">Stale/);
+    await refreshLiveCounts(root, async () => { throw new Error('blocked again'); });
+    for (const target of Object.values(root.targets)) assert.equal(target.dataset.liveState, 'stale', 'page resume also retains good values');
+    values.people.builders = 8; values.fleet.commits = 54321; values.cost = cost(4);
+    await refreshLiveCounts(root, read, true);
+    for (const target of [...Object.values(root.targets), merged]) assert.doesNotMatch(target.innerHTML, /stale-badge|data-live-counts-age/);
+    for (const target of Object.values(root.targets)) assert.equal(target.dataset.liveState, 'ready');
+    assert.match(root.targets.people.innerHTML, />8<\/div>/);
+    assert.match(root.targets.fleet.innerHTML, /commits: 54321/);
+    assert.match(root.targets.cost.innerHTML, />4<small>units per merge/);
+  });
+}
+
+test('a failed fleet poll retains its contribution after the public merged subtree is rebuilt', async t => {
+  t.mock.method(console, 'error', () => {});
+  const { root, values, read } = allTiles(), select = root.querySelector;
+  await refreshLiveCounts(root, read);
+  const rebuilt = { dataset: { total: '101', recent: '18', generatedAt: people().generatedAt }, innerHTML: '' };
+  root.querySelector = selector => selector === '[data-live-merged]' ? rebuilt : select(selector);
+  await refreshLiveCounts(root, async url => url.includes('/fleet-counts.json') ? Promise.reject(new Error('blocked')) : read(url), true);
+  assert.match(rebuilt.innerHTML, /class="stat num">200<\/div>/);
+  assert.match(rebuilt.innerHTML, /class="stale-badge">Stale/);
+  assert.ok(rebuilt.innerHTML.includes(`datetime="${values.fleet.generatedAt}"`));
+  assert.equal(root.targets.people.dataset.liveState, 'ready');
+  assert.equal(root.targets.cost.dataset.liveState, 'ready');
+});
+
+test('an already old cost tile keeps one Stale badge after a failed poll', async t => {
+  t.mock.method(console, 'error', () => {});
+  const { root, values, read } = allTiles();
+  values.cost.generatedAt = new Date(Date.now() - 7200000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  await refreshLiveCounts(root, read);
+  await refreshLiveCounts(root, async () => { throw new Error('blocked'); }, true);
+  assert.equal(root.targets.cost.innerHTML.match(/class="stale-badge"/g)?.length, 1);
+  assert.match(root.targets.cost.innerHTML, /2 h ago/);
+});
+
+test('a failed first read falls back for every tile and a later valid read recovers', async t => {
+  t.mock.method(console, 'error', () => {});
+  const { root, merged, read } = allTiles();
+  await refreshLiveCounts(root, async () => { throw new Error('blocked'); }, true);
+  for (const target of Object.values(root.targets)) {
+    assert.equal(target.dataset.liveState, 'unavailable');
+    assert.match(target.innerHTML, /unavailable/i);
+    assert.doesNotMatch(target.innerHTML, /LAST_GOOD_VALUE|stale-badge|data-live-counts-age/);
+  }
+  assert.match(merged.innerHTML, /class="stat num">100<\/div>/);
+  await refreshLiveCounts(root, read, true);
+  for (const target of Object.values(root.targets)) assert.equal(target.dataset.liveState, 'ready');
+  assert.match(merged.innerHTML, /class="stat num">199<\/div>/);
 });
 
 test('a changed cost subtree returns focus and open state to the replacement summary', async t => {
@@ -179,4 +275,10 @@ test('a changed cost subtree returns focus and open state to the replacement sum
   assert.notEqual(after, before, 'the subtree was replaced');
   assert.equal(doc.activeElement, after, 'the replacement summary has keyboard focus');
   assert.equal(target.nodes.find(node => node.localName === 'details').open, true);
+  await refreshLiveCounts(root, async () => { throw new Error('blocked'); }, true);
+  assert.equal(doc.activeElement, target.nodes.find(node => node.localName === 'summary'), 'Stale keeps focus');
+  assert.equal(target.nodes.find(node => node.localName === 'details').open, true, 'Stale keeps disclosure open');
+  await refreshLiveCounts(root, read(3), true);
+  assert.equal(doc.activeElement, target.nodes.find(node => node.localName === 'summary'), 'recovery keeps focus');
+  assert.equal(target.nodes.find(node => node.localName === 'details').open, true, 'recovery keeps disclosure open');
 });

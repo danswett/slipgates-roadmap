@@ -2,12 +2,18 @@ import { validatePeopleCounts, renderPeopleCounts } from './people-at-work.mjs';
 import { validateFleetCounts, renderFleetCounts, renderMergedCounts } from './fleet-counts.mjs';
 import { updatePeopleFreshness } from './people-freshness.mjs';
 import { validateCost, renderCostTile } from './cost.mjs';
-import { applyRoadmap, updateLiveAge } from './live-public.mjs';
+import { applyRoadmap, liveAgeText, updateLiveAge } from './live-public.mjs';
+import { staleBadge } from './stale.mjs';
 
 const source = 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/';
 const unavailable = '<div class="none">Unavailable</div>';
 const active = new WeakMap();
-const rendered = new WeakMap(), liveFleet = new WeakMap();
+const rendered = new WeakMap(), liveFleet = new WeakMap(), lastGood = new WeakMap();
+function retained(html, at) {
+  const badge = (html.includes('class="stale-badge"') ? '' : staleBadge({ stale_since: at })) +
+    `<div class="sub"><time data-live-counts-age datetime="${at}">${liveAgeText(at)}</time></div>`;
+  return html.includes('</h2>') ? html.replace('</h2>', `</h2>${badge}`) : html + badge;
+}
 function replace(target, html) {
   if (rendered.get(target) === html) return;
   const opened = [...(target.querySelectorAll?.('details') ?? [])].map(details => details.open);
@@ -39,10 +45,13 @@ export async function refreshLiveCounts(root, request = globalThis.fetch, preser
   const merged = root.querySelector('[data-live-merged]');
   const total = Number(merged?.dataset.total), recent = Number(merged?.dataset.recent);
   const publicGeneratedAt = merged?.dataset.generatedAt;
-  if (!preserve) {
-    liveFleet.delete(root);
-    if (merged) { rendered.delete(merged); replace(merged, renderMergedCounts(total, recent, undefined, publicGeneratedAt)); }
-  }
+  const updateMerged = (stale = false) => {
+    if (!merged) return;
+    const value = liveFleet.get(root), html = renderMergedCounts(total, recent, value, publicGeneratedAt);
+    replace(merged, stale && value?.prsMergedTotal !== undefined ? retained(html, value.generatedAt) : html);
+  };
+  if (!preserve || liveFleet.has(root))
+    updateMerged(root.querySelector('[data-live-counts="fleet"]')?.dataset.liveState === 'stale');
   await Promise.all([
     ['people', 'people-at-work.json', validatePeopleCounts, renderPeopleCounts],
     ['fleet', 'fleet-counts.json', validateFleetCounts, renderFleetCounts],
@@ -51,7 +60,7 @@ export async function refreshLiveCounts(root, request = globalThis.fetch, preser
     const target = kind === 'cost' ? root.querySelector('[aria-labelledby="h-cost"]')?.parentElement : root.querySelector(`[data-live-counts="${kind}"]`);
     if (!target) return;
     const fallback = kind === 'fleet' ? renderFleetCounts() : kind === 'cost' ? renderCostTile() : unavailable;
-    if (!preserve) { rendered.delete(target); replace(target, fallback); }
+    if (!preserve && !lastGood.has(target)) { rendered.delete(target); replace(target, fallback); }
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
     controllers.push(controller);
     try {
@@ -60,23 +69,26 @@ export async function refreshLiveCounts(root, request = globalThis.fetch, preser
       const value = validate(await readBounded(response), Date.now(), Infinity);
       if (active.get(root) !== controllers) return;
       if (!value) throw new Error('Public counts invalid');
-      replace(target, render(value));
+      const html = render(value);
+      replace(target, html);
+      lastGood.set(target, { html, generatedAt: value.generatedAt });
       if (kind === 'cost') target.dataset.costGeneratedAt = value.generatedAt;
       if (kind === 'fleet') {
         liveFleet.set(root, value);
-        if (merged) replace(merged, renderMergedCounts(total, recent, value, publicGeneratedAt));
+        updateMerged();
       }
       target.dataset.liveState = 'ready';
     } catch {
       if (active.get(root) !== controllers) return;
       console.error('Live counts unavailable.');
-      replace(target, fallback);
+      const good = lastGood.get(target);
+      replace(target, good ? retained(good.html, good.generatedAt) : fallback);
       if (kind === 'fleet') {
-        liveFleet.delete(root);
-        if (merged) replace(merged, renderMergedCounts(total, recent, undefined, publicGeneratedAt));
+        if (!good) liveFleet.delete(root);
+        updateMerged(Boolean(good));
       }
-      target.dataset.liveState = 'unavailable';
-    } finally { clearTimeout(timer); controller.abort(); updatePeopleFreshness(root); }
+      target.dataset.liveState = good ? 'stale' : 'unavailable';
+    } finally { clearTimeout(timer); controller.abort(); updatePeopleFreshness(root); updateLiveAge(root); }
   }));
 }
 

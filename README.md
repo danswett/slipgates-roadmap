@@ -92,11 +92,13 @@ People counts come only from public `people-at-work.json` on `fleet-counts`,
 fetched without credentials. Exactly `schema: 1`, UTC `generatedAt`, and integer
 `builders`/`reviewers` from 0 to 1000 are accepted. Missing/invalid files, extra
 keys, times over one minute ahead or over 15 minutes old show Data unavailable.
-At view time the browser fetches both fixed public raw files without credentials
+At view time the browser fetches the three fixed public aggregate files without credentials
 or referrers, disallows redirects, and enforces 10 seconds and 64 KB per response.
 The same schema validators run in Node and the browser. Valid counts older than
 15 minutes keep their producer time with Stale; invalid, blocked or timed-out
-reads show Unavailable, never a last good value as fresh. Fleet totals in the
+reads retain values validated in this page view with Stale and their source age.
+Only a tile with no good read yet shows its fallback or Unavailable. A later valid
+read clears the failed-read Stale mark. Fleet totals in the
 merged tile use the same validated view-time response. Its public and fleet
 components have separately labeled source times and Stale badges, so a fresh
 fleet read cannot make old public HTML look current. Visible pages poll every 30 s

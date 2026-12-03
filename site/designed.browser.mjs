@@ -67,7 +67,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
     const evaluate = async (expression) => { const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); assert.equal(result.exceptionDetails, undefined, JSON.stringify(result)); return result.result.value; };
     await send('Network.enable'); await send('Page.enable');
     await send('Fetch.enable', { patterns: [{ urlPattern: 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/*', requestStage: 'Request' }] });
-    const liveReady = (state = 'ready') => evaluate(`new Promise((resolve, reject) => { let tries = 0; const check = () => [...document.querySelectorAll('[data-live-counts]')].every(e => e.dataset.liveState === '${state}') ? resolve() : ++tries > 300 ? reject(new Error('Live fixtures did not finish')) : setTimeout(check, 10); check(); })`);
+    const liveReady = (state = 'ready', selector = '[data-live-counts]') => evaluate(`new Promise((resolve, reject) => { let tries = 0; const check = () => [...document.querySelectorAll('${selector}')].every(e => e.dataset.liveState === '${state}') ? resolve() : ++tries > 300 ? reject(new Error('Live fixtures did not finish')) : setTimeout(check, 10); check(); })`);
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
     for (const width of [390, 820, 1180, 1376]) for (const state of ['fresh', 'partial', 'missing', 'stale']) {
       fixtureMode = state === 'partial' || state === 'stale' ? 'blocked' : 'fresh';
@@ -167,15 +167,31 @@ test('designed roadmap renders on phone and desktop without outside requests', {
           fixtureAt = new Date(producerAt + 7200000).toISOString();
           await send('Page.navigate', { url: `${origin}/?${width}-old-html-fresh-fleet` });
           await evaluate("new Promise(r => document.readyState === 'complete' ? r() : addEventListener('load', r, { once: true }))");
-          await liveReady();
+          await liveReady('ready', '[data-live-counts], [data-cost-generated-at]');
           assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-live-merged] time')].map(e => ({ at: e.dateTime, stale: !e.parentElement.querySelector('[data-people-stale]').hidden }))"),
             [{ at: value.updatedAt, stale: true }, { at: fixtureAt, stale: false }], 'fresh fleet must not freshen the baked public component');
           const beforeResume = requests.filter(url => publicUrls.includes(url.split('?')[0])).length;
           fixtureMode = 'blocked';
           await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
-          await liveReady('unavailable');
+          await liveReady('stale', '[data-live-counts], [data-cost-generated-at]');
           assert.equal(requests.filter(url => publicUrls.includes(url.split('?')[0])).length, beforeResume + 4, 'persisted resume rereads public data and three aggregate files');
-          assert.equal(await evaluate("[...document.querySelectorAll('[data-live-counts]')].every(e => /unavailable/i.test(e.textContent)) && document.querySelector('[data-live-merged] .stat').textContent === '100'"), true);
+          assert.deepEqual(await evaluate(`({ people: [...document.querySelectorAll('.people .stat')].map(e => e.textContent),
+            fleet: document.querySelector('[data-live-counts="fleet"] p')?.textContent,
+            cost: document.querySelector('[aria-labelledby="h-cost"] .stat')?.firstChild.textContent,
+            merged: document.querySelector('[data-live-merged] .stat')?.textContent })`),
+            { people: ['7', '4'], fleet: 'Issues open: 4; resolved: 9; commits: 12345', cost: '1', merged: '199' },
+            'a blocked persisted resume retains the last-good aggregate values and combined merged total');
+          const lastGoodTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
+            month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(fixtureAt)) + ' PT';
+          assert.deepEqual(await evaluate(`['[data-live-counts="people"]', '[data-live-counts="fleet"]', '[data-cost-generated-at]'].map(selector => {
+            const root = document.querySelector(selector), badge = root.querySelector('.stale-badge');
+            return { state: root.dataset.liveState, badge: badge?.textContent,
+              visible: !!badge?.getClientRects().length && getComputedStyle(badge).visibility === 'visible',
+              lastGood: root.textContent.includes(${JSON.stringify(`Last good value from ${lastGoodTime}`)}),
+              at: root.querySelector('[data-live-counts-age]')?.dateTime };
+          })`), [fixtureAt, fixtureAt, fixtureAt.replace(/\.\d{3}Z$/, 'Z')].map(at =>
+            ({ state: 'stale', badge: 'Stale', visible: true, lastGood: true, at })),
+            'each retained aggregate shows a visible Stale badge, last-good Pacific time and original source timestamp');
           fixtureMode = 'fresh'; fixtureAt = value.updatedAt;
           await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
           await liveReady();

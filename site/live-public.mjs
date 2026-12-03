@@ -62,14 +62,17 @@ export function validRoadmap(value, now = Date.now()) {
     Array.isArray(value.epics) && value.epics.every(e => e && typeof e.title === 'string' &&
       [e.number, e.closed, e.open].every(whole) && validEpicDetails(e));
 }
+export function liveAgeText(at, now = Date.now()) {
+  const seconds = Math.max(0, Math.floor((now - Date.parse(at)) / 1000));
+  const age = seconds < 60 ? `${seconds} s` : seconds < 3600 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`;
+  return `${age} ago (${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(at))} PT)`;
+}
 export function updateLiveAge(root, now = Date.now()) {
   const time = root.querySelector('header .stamp time');
-  if (!time || !Number.isFinite(Date.parse(time.dateTime))) return;
   for (const badge of root.querySelectorAll('[data-input-generated-at]')) badge.hidden = isFresh(badge.dataset.inputGeneratedAt, now);
-  const seconds = Math.max(0, Math.floor((now - Date.parse(time.dateTime)) / 1000));
-  const age = seconds < 60 ? `${seconds} s` : seconds < 3600 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`;
-  time.textContent = `${age} ago (${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(time.dateTime))} PT)`;
+  for (const node of [...(time ? [time] : []), ...root.querySelectorAll('[data-live-counts-age]')])
+    if (Number.isFinite(Date.parse(node.dateTime))) node.textContent = liveAgeText(node.dateTime, now);
 }
 export function applyRoadmap(root, value, fleet) {
   if (!validRoadmap(value)) throw new Error('Public roadmap invalid');
