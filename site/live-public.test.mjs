@@ -67,12 +67,13 @@ test('an unchanged chart, epic or blocker subtree is kept; a changed one is repl
   assert.deepEqual(changed, ['epics'], 'only the epic list changed');
 });
 test('a kept chart subtree takes the new snapshot time on its source-time badges', () => {
-  const { root, parts } = page(), badge = { dataset: { inputGeneratedAt: 'old' } }, stats = { merges: { last_24_hours: 2 } };
+  const { root, parts } = page(), badge = { dataset: { inputGeneratedAt: 'old' } }, missing = { dataset: { inputGeneratedAt: '' } }, stats = { merges: { last_24_hours: 2 } };
   parts['.charts'].dataset.sum = digest(renderCharts(stats));
-  parts['.charts'].querySelectorAll = selector => selector.includes('data-input') ? [badge] : [];
+  parts['.charts'].querySelectorAll = selector => selector.includes('data-input') ? [badge, missing] : [];
   const at = new Date().toISOString();
   assert.equal(applyRoadmap(root, { ...value(), updatedAt: at, stats: { 'danswett/agent-bridge': stats } }), true);
   assert.equal(badge.dataset.inputGeneratedAt, at);
+  assert.equal(missing.dataset.inputGeneratedAt, '', 'a missing input stays Stale');
 });
 test('data-only publication creates or updates just the live branch with no deployment', async () => {
   for (const exists of [false, true]) {

@@ -97,7 +97,8 @@ export function applyRoadmap(root, value, fleet) {
   tile(2, `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div>${issueBar}`, at);
   // The sum covers the charts without their source-time badges, so a newer snapshot with the same numbers keeps the subtree.
   const charts = keep(root.querySelector('.charts'), renderCharts(stats, at), false, renderCharts(stats));
-  for (const badge of charts.querySelectorAll('[data-input-generated-at]')) badge.dataset.inputGeneratedAt = at;
+  // An empty time marks a missing input; it stays Stale.
+  for (const badge of charts.querySelectorAll('[data-input-generated-at]')) if (badge.dataset.inputGeneratedAt) badge.dataset.inputGeneratedAt = at;
   const list = root.querySelector('.epics'); keep(list, renderEpics(epics, escape), true);
   for (const badge of list.parentElement.querySelectorAll('[data-input-generated-at]')) badge.dataset.inputGeneratedAt = at;
   const blockers = keep(root.querySelector('[aria-labelledby="h-bl"]'), renderBlockers(epics, escape));
