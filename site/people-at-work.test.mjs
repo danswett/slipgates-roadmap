@@ -25,19 +25,19 @@ function render(input) {
     const run = spawnSync(process.execPath, ['site/build.mjs', data, out, join(dir, 'missing-fleet'), path], { encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
     const html = readFileSync(join(out, 'index.html'), 'utf8');
-    return { html, tile: html.split('<h2>People at work</h2>')[1]?.split('</div></div>')[0], stderr: run.stderr };
+    return { html, tile: html.split('<h2>People at work</h2>')[1].split('</div></div>')[0], stderr: run.stderr };
   });
 }
 
-test('only the exact bounded schema with a real fresh UTC time is accepted', () => {
+test('only the exact bounded schema with a real UTC time is accepted, including honest old counts', () => {
   for (const input of [sample(), { ...sample(now - 900000), builders: 0, reviewers: 1000 },
-    sample(now + 60000), { ...sample(), generatedAt: '2026-11-11T16:00:00+00:00' }])
+    sample(now + 60000), sample(now - 900001), { ...sample(), generatedAt: '2026-11-11T16:00:00+00:00' }])
     withFile(input, (path) => assert.deepEqual(readPeopleCounts(path, now), input));
   const missing = sample(); delete missing.reviewers;
   for (const input of [undefined, '{', null, [], {}, missing, { ...sample(), schema: 2 },
     ...['3', true, null, {}, [], -1, 1.5, 1001].map((builders) => ({ ...sample(), builders })),
     ...['bad', null, '2026-02-30T16:00:00Z', '2026-11-11T16:00:00', '2026-11-11T17:00:00+01:00',
-      new Date(now - 900001).toISOString(), new Date(now + 60001).toISOString()].map((generatedAt) => ({ ...sample(), generatedAt })),
+      new Date(now + 60001).toISOString()].map((generatedAt) => ({ ...sample(), generatedAt })),
     ...['name', 'node', 'machine', 'title', 'path'].map((key, i) => ({ ...sample(), [key]: markers[i] }))])
     withFile(input, (path) => assert.equal(readPeopleCounts(path, now), undefined));
 });
@@ -49,13 +49,13 @@ test('the tile uses only validated public counts, never fallback roadmap people 
   assert.match(good.tile, /class="stat num">1000<\/div><span class="sub">reviewers/);
   assert.ok(good.html.includes(`datetime="${valid.generatedAt}"`));
   assert.doesNotMatch(good.tile, /Data unavailable|999|998/);
-  for (const input of [undefined, { ...valid, generatedAt: new Date(Date.now() - 901000).toISOString() },
+  for (const input of [undefined,
     ...markers.map((marker) => ({ ...valid, privateName: marker })),
     { ...valid, builders: markers[0] }, { ...valid, generatedAt: markers[1] }]) {
     const bad = render(input);
-    assert.equal(bad.tile, undefined, 'no tile without fresh public counts');
-    assert.doesNotMatch(bad.html, /People at work|999|998/);
-    assert.match(bad.html, /<h2>Commits<\/h2><div class="stat num">123/);
+    assert.match(bad.tile, /Data unavailable/);
+    assert.doesNotMatch(bad.tile, /class="stat num"|999|998/);
+    assert.match(bad.html, /<h2>Commits<\/h2>.*?<div class="stat num">123/);
     for (const marker of markers) assert.ok(!(bad.html + bad.stderr).includes(marker));
   }
 });
