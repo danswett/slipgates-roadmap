@@ -261,6 +261,7 @@ def collect(run, now=None, budget=60, previous=None, previous_at=None):
             source["prsMergedTotal"] = data["merged"]["totalCount"]
             opened, resolved = data["open"]["totalCount"], data["resolved"]["totalCount"]
             source["open_issue_page"] = data["open"]
+            later.append(lambda: load("followups", debt))
             return {"total": opened + resolved, "open": opened, "resolved": resolved}
 
         def debt():
@@ -339,7 +340,6 @@ def collect(run, now=None, budget=60, previous=None, previous_at=None):
         load("runs", lambda: request(f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100")["workflow_runs"])
 
         def long_reads():
-            load("followups", debt)
             load("closed_issues", lambda: pages("issues(first:100,after:CURSOR,states:CLOSED,orderBy:{field:UPDATED_AT,direction:DESC})"
                                               "{nodes{closedAt updatedAt}" + page_info + "}", ("issues",), start - timedelta(days=13)))
             updated = (source.get("merge_counts") or {}).get("pulls_updated")

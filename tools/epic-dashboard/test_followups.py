@@ -29,6 +29,8 @@ class FollowupTests(unittest.TestCase):
                          summarize_followups(issues, NOW))
         self.assertEqual({"openItems": 0, "openedLast7Days": 0, "oldestDays": None},
                          summarize_followups([issue(body="- [x] done")], NOW))
+        self.assertEqual({"openItems": 1, "openedLast7Days": 1, "oldestDays": 0},
+                         summarize_followups([issue(days=-1 / 1440)], NOW))
         with self.assertRaisesRegex(ValueError, "Future"):
             summarize_followups([issue(days=-1)], NOW)
 

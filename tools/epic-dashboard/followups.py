@@ -21,8 +21,9 @@ def summarize_followups(issues, now):
             continue
         created = datetime.fromisoformat(issue["createdAt"].replace("Z", "+00:00"))
         age = now - created
-        if age < timedelta(0):
+        if age < timedelta(minutes=-5):
             raise ValueError("Future follow-up creation time")
+        age = max(age, timedelta(0))  # Issues may be created while the paginated read is in flight.
         total += items
         recent += items if age <= timedelta(days=7) else 0
         oldest = max(oldest or 0, age.days)
