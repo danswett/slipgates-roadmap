@@ -10,7 +10,9 @@ Daily buckets use Pacific dates; 48 hourly buckets include this hour, with expli
 PRs/builders/receipt families cover 30 calendar days. Receipts match each PR's exact head.
 Only receipts with authorAssociation OWNER, MEMBER or COLLABORATOR count; missing or other values do not.
 Ready latency uses the earliest `ready` label, median and nearest-rank p90, with sample count.
-CI latency is run-start to update for the latest 100 completed main `ci.yml` runs named `CI`.
+CI latency is the median run-start to update time of successful runs in the latest 100 completed main `ci.yml` runs named `CI`.
+With fewer than three eligible successes, it includes failures too; cancelled and other conclusions never count.
+The sample count reflects the selected runs; no eligible runs uses the existing `Data unavailable` path.
 Merge tiles (per hour, per day, rolling 1 h/24 h/7 d, opened per day) come from GraphQL search `issueCount` aliases, two requests per repo however
 long the PR history is; median time to merge is from one light page of the latest 100 merged PRs (a sample, not all 30 days). Builders, review
 receipts and ready latency still need the full 30-day PR history, read last with what budget is left. The day request also counts the PRs
