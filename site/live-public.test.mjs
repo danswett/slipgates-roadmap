@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validRoadmap, applyRoadmap, updateLiveAge } from './live-public.mjs';
+import { validRoadmap, applyRoadmap, updateLiveAge, digest } from './live-public.mjs';
+import { renderCharts } from './charts.mjs';
+import { renderEpics, renderBlockers } from './epics.mjs';
 import { refreshLivePublic } from './live-counts.mjs';
 import { publishLive } from '../tools/publish-live.mjs';
 
@@ -25,6 +27,44 @@ test('public refresh validates before changing any tile and never uses fetch tim
     assert.equal(time.dateTime, old);
   }
   assert.ok(logs.every(line => !line.includes('canary')));
+});
+function page() {
+  const changed = [], el = (name, extra = {}) => Object.assign({ name, dataset: {}, style: { setProperty() {} }, setAttribute() {},
+    querySelector: () => el(), querySelectorAll: () => [], replaceWith() { changed.push(name); },
+    ownerDocument: { activeElement: null, createElement: () => ({ content: { firstElementChild: el(name) } }) } }, extra);
+  const time = { dateTime: new Date(Date.now() - 120000).toISOString(), textContent: '' };
+  const cards = [0, 1, 2, 3].map(() => ({ innerHTML: '', querySelector: () => ({ outerHTML: '<h2>T</h2>' }) }));
+  const list = el('epics', { parentElement: el() });
+  Object.defineProperty(list, 'innerHTML', { set() { changed.push('epics'); } });
+  const parts = { 'header .stamp time': time, '.charts': el('charts'), '.epics': list, '[aria-labelledby="h-bl"]': el('blockers'),
+    '[aria-labelledby="h-need"]': null, main: el('main', { insertAdjacentHTML() { changed.push('needs'); } }) };
+  const root = { querySelector: s => s in parts ? parts[s] : el(s), querySelectorAll: s => s === '.tiles .card' ? cards : [] };
+  return { root, cards, parts, changed };
+}
+test('carried commits and merges keep the failed-read badge while their source time is still fresh', () => {
+  const { root, cards } = page(), since = new Date(Date.now() - 300000).toISOString();
+  const stats = { commits: { total: 5, stale_since: since }, merges: { last_24_hours: 2, stale_since: since }, prsMergedTotal: 9,
+    issues: { counts: { total: 3, resolved: 1 } } };
+  assert.equal(applyRoadmap(root, { ...value(), stats: { 'danswett/agent-bridge': stats } }), true);
+  for (const card of cards.slice(0, 2)) {
+    assert.match(card.innerHTML, /<span class="stale-badge">Stale<\/span><div class="sub">Last good value from [^<]+ PT<\/div>/);
+    assert.equal(card.innerHTML.match(/class="stale-badge"/g).length, 1, 'one failed-read badge per tile');
+  }
+  assert.doesNotMatch(cards[2].innerHTML, /stale-badge/);
+});
+test('an unchanged chart, epic or blocker subtree is kept; a changed one is replaced', () => {
+  const { root, parts, changed } = page();
+  const escape = text => text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const epics = [{ number: 1, title: 'One', closed: 1, open: 1, priority_order: 1, open_prs: 0, merged_last_24h: 0, blockers: [] }];
+  const stats = { merges: { last_24_hours: 2 } };
+  parts['.charts'].dataset.sum = digest(renderCharts(stats));
+  parts['.epics'].dataset.sum = digest(renderEpics(epics, escape));
+  parts['[aria-labelledby="h-bl"]'].dataset.sum = digest(renderBlockers(epics, escape));
+  assert.equal(applyRoadmap(root, { ...value(), epics, stats: { 'danswett/agent-bridge': stats } }), true);
+  assert.deepEqual(changed, [], 'a newer snapshot with the same content keeps open disclosures and focus');
+  assert.equal(applyRoadmap(root, { ...value(), updatedAt: new Date(Date.now() + 1000).toISOString(),
+    epics: [{ ...epics[0], closed: 2, open: 0 }], stats: { 'danswett/agent-bridge': stats } }), true);
+  assert.deepEqual(changed, ['epics'], 'only the epic list changed');
 });
 test('data-only publication creates or updates just the live branch with no deployment', async () => {
   for (const exists of [false, true]) {

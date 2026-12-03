@@ -72,6 +72,10 @@ without reloading: public tiles, charts and epics use `live-data/roadmap.json`;
 people, private fleet aggregates and cost use their existing public aggregate files.
 Each request has `?t=<epoch>` AND `cache: no-store`; age labels use the data's
 original timestamp, never the fetch time. Failed public reads preserve dated values.
+A carried commits or merged value (`stale_since`) keeps its Stale badge and last good
+time after a live refresh. A refresh replaces a chart, epic or blocker subtree only
+when its markup digest (`data-sum`) changed, keeping open disclosures and focus. A
+valid newer snapshot rebuilds a page that was built unavailable, without reloading.
 The CSP permits only same-origin scripts and connects only to
 https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/ and
 https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/.
@@ -106,6 +110,10 @@ SRE manages the custom domain. Validate with `pwsh -File quality/run.ps1` (Node,
 
 `Live roadmap data` accepts `repository_dispatch` type `roadmap-refresh` and
 refreshes JSON only, with a 15-minute cron backstop and no Pages deployment.
+Like the Pages build, it passes its last successful run's `roadmap-live-data`
+artifact as `--previous` (best effort), so a failed read carries the last good value
+labelled Stale. The Pages build uses `--require-data`: an unavailable build fails
+before deploy and the last good page stays live.
 Collection is read-only; a separate repo-scoped publisher updates `live-data`.
 Cross-repo event senders are NOT wired: neither source repo's workflow has an
 approved roadmap-scoped App route, and their GITHUB_TOKEN cannot dispatch to

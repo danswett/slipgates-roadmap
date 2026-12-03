@@ -11,7 +11,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
   const data = join(dir, 'data.json'), people = join(dir, 'people.json'), requests = [], failures = [], pending = new Map();
   const raw = 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/';
   const publicUrls = [`${raw}people-at-work.json`, `${raw}fleet-counts.json`, `${raw}cost.json`, 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/roadmap.json'], expectedFailures = new Set();
-  let fixtureMode = 'fresh', fixtureAt, publicAt;
+  let fixtureMode = 'fresh', fixtureAt, publicAt, publicCi;
   const value = { updatedAt: new Date().toISOString(), totals: { prsMerged: 100 }, people: { builders: 3, reviewers: 2 },
     epics: [{ number: 2, title: 'Finished', closed: 3, open: 0, priority_order: 1, open_prs: 0, merged_last_24h: 4, blockers: [] },
       { number: 1, title: 'Blocked', closed: 1, open: 2, priority_order: 2, open_prs: 2, merged_last_24h: 1, blockers: [7],
@@ -51,7 +51,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
         assert.ok(publicUrls.includes(request.url.split('?')[0])); assert.match(request.url, /\?t=\d+$/); assert.ok(!Object.keys(request.headers).some(key => /^(authorization|cookie)$/i.test(key)));
         if (fixtureMode === 'blocked') { expectedFailures.add(networkId); void send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); }
         else {
-          const sample = request.url.includes('/live-data/') ? { ...value, updatedAt: publicAt ?? value.updatedAt, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], commits: { total: publicAt ? 999 : 456 } } } }
+          const sample = request.url.includes('/live-data/') ? { ...value, updatedAt: publicAt ?? value.updatedAt, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], commits: { total: publicAt ? 999 : 456 }, ...(publicCi ? { ci: { median_minutes: publicCi } } : {}) } } }
             : request.url.includes('/cost.json') ? { schema: 1, generatedAt: fixtureAt.replace(/\.\d{3}Z$/, 'Z'), day: value.updatedAt.slice(0, 10),
               units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null, roles: {},
               series: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.parse(value.updatedAt.slice(0, 10)) - (6 - i) * 86400000).toISOString().slice(0, 10), units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null })) }
@@ -69,7 +69,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
     const liveReady = (state = 'ready') => evaluate(`new Promise((resolve, reject) => { let tries = 0; const check = () => [...document.querySelectorAll('[data-live-counts]')].every(e => e.dataset.liveState === '${state}') ? resolve() : ++tries > 300 ? reject(new Error('Live fixtures did not finish')) : setTimeout(check, 10); check(); })`);
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
     for (const width of [390, 820, 1180, 1376]) for (const state of ['fresh', 'partial', 'missing', 'stale']) {
-      fixtureMode = state === 'partial' ? 'blocked' : 'fresh';
+      fixtureMode = state === 'partial' || state === 'stale' ? 'blocked' : 'fresh';
       writeFileSync(data, JSON.stringify(state === 'missing' ? { error: 'Repository read failed' } : { ...value, ...(state === 'partial' ? { people: undefined, totals: undefined, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], prsMergedTotal: undefined, merges: { last_24_hours: 17 }, pull_requests: undefined, ci: undefined } } } : {}), ...(state === 'stale' ? { updatedAt: new Date(Date.now() - 3600000).toISOString() } : {}) }));
       writeFileSync(people, JSON.stringify(state === 'fresh' ? { schema: 1, generatedAt: value.updatedAt, builders: 3, reviewers: 2 } : null));
       const build = spawnSync(process.execPath, ['site/build.mjs', data, out, join(dir, 'missing-fleet'), people], { encoding: 'utf8' }); assert.equal(build.status, 0, build.stderr);
@@ -124,11 +124,23 @@ test('designed roadmap renders on phone and desktop without outside requests', {
             await evaluate("globalThis.savedHeading = document.querySelector('h1'); import('./live-counts.mjs').then(m => m.refreshLivePublic(document))");
             assert.equal(await evaluate("document.querySelector('.tiles .card .stat').textContent"), '999');
             assert.equal(await evaluate("savedHeading === document.querySelector('h1')"), true, 'updates in place without navigation');
+            await evaluate("globalThis.saved = { charts: document.querySelector('.charts'), blk: document.querySelector('.blk'), bl: document.querySelector('[aria-labelledby=\"h-bl\"]') }; document.querySelector('.charts details').open = true; saved.blk.open = true; saved.blk.querySelector('summary').focus()");
+            publicAt = new Date(producerAt + 2000).toISOString();
+            await evaluate("import('./live-counts.mjs').then(m => m.refreshLivePublic(document))");
+            assert.deepEqual(await evaluate("({ at: document.querySelector('header .stamp time').dateTime, charts: saved.charts === document.querySelector('.charts'), blk: saved.blk === document.querySelector('.blk') && saved.blk.open, bl: saved.bl === document.querySelector('[aria-labelledby=\"h-bl\"]'), table: document.querySelector('.charts details').open, focus: document.activeElement === saved.blk.querySelector('summary') })"),
+              { at: publicAt, charts: true, blk: true, bl: true, table: true, focus: true }, 'a newer snapshot with unchanged charts and epics keeps their DOM, disclosures and focus');
+            await evaluate("document.querySelector('.charts summary').focus()");
+            publicAt = new Date(producerAt + 3000).toISOString(); publicCi = 9.5;
+            await evaluate("import('./live-counts.mjs').then(m => m.refreshLivePublic(document))");
+            assert.deepEqual(await evaluate("({ replaced: saved.charts !== document.querySelector('.charts'), ci: document.querySelector('.charts .metrics').textContent.includes('9.5'), table: document.querySelector('.charts details').open, focus: document.activeElement === document.querySelector('.charts summary'), blk: saved.blk === document.querySelector('.blk') && saved.blk.open })"),
+              { replaced: true, ci: true, table: true, focus: true, blk: true }, 'changed charts are replaced with disclosure state and focus kept; unchanged epics stay');
+            await evaluate("document.querySelector('.charts details').open = false; document.querySelector('.blk').open = false; document.activeElement.blur()");
+            publicCi = undefined;
             await evaluate("globalThis.costDetails = document.querySelector('[aria-labelledby=\"h-cost\"] details'); costDetails.open = true; globalThis.pollReplies = []; globalThis.pollPending = import('./live-counts.mjs').then(m => m.refreshLiveCounts(document, (url, options) => new Promise(resolve => pollReplies.push(() => resolve(fetch(url, options)))), true)); new Promise(resolve => setTimeout(resolve, 0))");
             assert.equal(await evaluate("document.querySelector('.people .stat').textContent === '7' && document.querySelector('[data-live-merged] .stat').textContent === '199' && costDetails === document.querySelector('[aria-labelledby=\"h-cost\"] details') && costDetails.open"), true, 'an in-flight poll does not blank or collapse good tiles');
             await evaluate("pollReplies.forEach(reply => reply()); pollPending");
             assert.equal(await evaluate("costDetails === document.querySelector('[aria-labelledby=\"h-cost\"] details') && costDetails.open"), true, 'unchanged cost keeps its disclosure DOM and open state');
-            await evaluate(`Date.now = () => ${producerAt + 12000}; document.dispatchEvent(new Event('visibilitychange'))`);
+            await evaluate(`Date.now = () => ${producerAt + 14000}; document.dispatchEvent(new Event('visibilitychange'))`);
             assert.match(await evaluate("document.querySelector('header .stamp time').textContent"), /11 s ago .* PT/);
             publicAt = undefined;
           }
@@ -207,7 +219,20 @@ test('designed roadmap renders on phone and desktop without outside requests', {
         }
         assert.match(view.text, /4 of 6 planned slices done across 3 epics/); assert.ok(view.fonts.includes('Slipgates Mono'));
         if (state === 'partial') assert.equal(await evaluate("[...document.querySelectorAll('.tiles .card')].filter(e => /Pull requests merged|People at work/.test(e.textContent)).every(e => e.textContent.match(/Data unavailable|Unavailable/g)?.length === 1 && getComputedStyle(e.querySelector('.none')).fontSize === '16px' && !e.querySelector('.stat'))"), true);
-      } else { assert.equal(view.title, 'Data unavailable'); assert.equal(await evaluate("document.querySelector('[aria-labelledby=\"h-bl\"]')"), null); if (state === 'stale') { assert.match(view.text, /Out of date\. Last update/); assert.match(view.text, /The last good update was at .* PT/); } }
+      } else {
+        assert.equal(view.title, 'Data unavailable'); assert.equal(await evaluate("document.querySelector('[aria-labelledby=\"h-bl\"]')"), null);
+        if (state === 'stale') {
+          assert.match(view.text, /Out of date\. Last update/); assert.match(view.text, /The last good update was at .* PT/);
+          fixtureMode = 'fresh';
+          await evaluate("import('./live-counts.mjs').then(async m => { await m.refreshLivePublic(document); await m.refreshLiveCounts(document, fetch, true); })");
+          assert.deepEqual(await evaluate(`({ title: document.querySelector('h1').textContent, tiles: [...document.querySelectorAll('.tiles .card h2')].map(e => e.textContent), commits: document.querySelector('.tiles .card .stat')?.textContent,
+            people: [...document.querySelectorAll('.people .stat')].map(e => e.textContent), cost: !!document.querySelector('.grid > [aria-labelledby="h-cost"]'), dots: document.querySelectorAll('.charts .spark .dot').length,
+            epics: document.querySelectorAll('.epics .epic').length, blockers: document.querySelectorAll('[aria-labelledby="h-bl"] li').length, need: !!document.querySelector('.need'), bar: document.querySelector('.hero-bar [role=progressbar]').getAttribute('aria-valuetext'),
+            stamp: document.querySelector('header .stamp').className + ' ' + document.querySelector('header .stamp > span').textContent.split(' ')[0], unavailable: /could not read its data|Out of date|last good update/.test(document.body.textContent), overflow: document.documentElement.scrollWidth > innerWidth })`),
+            { title: 'Where Slipgates stands', tiles: ['Commits', 'Pull requests merged', 'Issues resolved', 'People at work'], commits: '456', people: ['7', '4'], cost: true, dots: 1,
+              epics: 3, blockers: 1, need: true, bar: '4 of 6 slices done', stamp: 'stamp Updated', unavailable: false, overflow: false }, `${width}: a valid newer snapshot rebuilds a page deployed without tiles`);
+        }
+      }
       if (process.env.ROADMAP_SCREENSHOTS) { mkdirSync(process.env.ROADMAP_SCREENSHOTS, { recursive: true }); writeFileSync(join(process.env.ROADMAP_SCREENSHOTS, `${width}-${state}.png`), Buffer.from((await send('Page.captureScreenshot', { captureBeyondViewport: true })).data, 'base64')); }
     }
     assert.ok(requests.some(url => url.endsWith('.woff2'))); assert.ok(publicUrls.every(url => requests.some(request => request.split('?')[0] === url)));
