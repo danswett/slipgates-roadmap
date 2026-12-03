@@ -73,23 +73,27 @@ export function renderCostTile(cost, now = Date.now()) {
   const merged = cp && cost.merges ? ` across ${cost.merges} merge${cost.merges === 1 ? '' : 's'}` : '';
   const partial = cp && !cp.complete
     ? `<p class="sub partial">partial: ${cp.vmsReporting} of ${cp.vmsReporting + cp.incompleteVms} VMs reporting</p>` : '';
-  const head = (cp ? '<p class="sub">Copilot CLI usage units; legacy Claude Code and Codex usage is shown only where recorded.</p>'
-    : '<p class="sub">Legacy-only coverage: Copilot CLI usage is excluded. This is not total fleet cost.</p>') +
-    (unmeasured ? '<div class="none">No legacy usage recorded; Copilot cost not measured</div>'
+  const head = (cp ? '<p class="sub">Copilot usage units per merged PR (both repos)</p>'
+    : '<p class="sub">Claude Code and Codex units only; Copilot CLI usage is not included. This is not total fleet cost.</p>') +
+    (unmeasured ? '<div class="none">No usage recorded; Copilot cost not measured</div>'
     : ratio === null ? '<div class="none">Data unavailable</div>'
     : `<div class="stat num">${fmt(ratio)}<small>units per merge ${old ? `on ${cost.day}` : 'today'}${merged}, target ${COST_TARGET}${verdict}</small></div>`) + partial;
-  const copilotRoles = (c) => c && Object.keys(c.byRole).some((name) => name !== 'Other') ? c.byRole : null;
-  const roleSource = copilotRoles(cp) ?? cost.roles;
-  const roles = ['Lead', 'Chief', 'Builder', 'Reviewer'].filter((name) => roleSource[name]).map((name) => {
+  const roleSource = cp ? cp.byRole : cost.roles;
+  const withData = ROLES.filter((name) => roleSource[name]);
+  const nonZero = withData.filter((name) => roleSource[name].units > 0);  // an Other row of zeros is noise beside real roles
+  const roles = (unmeasured ? [] : nonZero.length ? nonZero : withData).map((name) => {
     const r = roleSource[name];
     return `<tr><th scope="row">${name}</th><td>${r.unitsPerMerge === null ? 'Data unavailable' : fmt(r.unitsPerMerge)}</td><td>${fmt(r.units)}</td></tr>`;
   }).join('');
   const total = Object.values(roleSource).reduce((sum, r) => sum + r.units, 0);
-  const share = copilotRoles(cp) ? (total > 0 ? `${fmt(((roleSource.Lead?.units ?? 0) + (roleSource.Chief?.units ?? 0)) / total * 100)}% of Copilot units` : 'not measurable without recorded units')
-    : unmeasured || cost.coordinationSharePct === null
-    ? 'not measurable without recorded legacy units' : `${fmt(cost.coordinationSharePct)}% of recorded legacy units`;
+  const splitKnown = Object.keys(roleSource).some((name) => name !== 'Other');
+  const share = unmeasured ? 'not measurable without recorded units'
+    : !splitKnown ? null
+    : cp ? (total > 0 ? `${fmt(((roleSource.Lead?.units ?? 0) + (roleSource.Chief?.units ?? 0)) / total * 100)}% of Copilot units` : 'not measurable without recorded units')
+    : cost.coordinationSharePct === null ? 'not measurable without recorded units' : `${fmt(cost.coordinationSharePct)}% of recorded units`;
+  const shareLine = share === null ? 'Role split not available yet.' : `Of all units, the coordination (Lead and Chief) share is ${share}.`;
   const value = (d) => d.copilot ? d.copilot.unitsPerMerge : d.units === 0 ? null : d.unitsPerMerge;  // null is a gap, never 0
-  const rolesOf = (d) => d.copilot ? copilotRoles(d.copilot) ?? {} : d.roles ?? {};
+  const rolesOf = (d) => d.copilot ? d.copilot.byRole : d.roles ?? {};
   const max = Math.max(COST_TARGET * 1.25, ...cost.series.map((d) => value(d) ?? 0));
   const y = (v) => (112 - v / max * 100).toFixed(1);
   const split = (d) => Object.keys(rolesOf(d)).length && Object.values(rolesOf(d)).every((r) => r.unitsPerMerge !== null);
@@ -113,12 +117,12 @@ export function renderCostTile(cost, now = Date.now()) {
 <div class="axis-l" aria-hidden="true"><span>6 days ago</span><span>Today (dashed line: target ${COST_TARGET})</span></div>${legend}`;
   const cell = (v) => `<td>${v === null || v === undefined ? 'Data unavailable' : fmt(v)}</td>`;
   const roleCols = anySplit ? STACK.map((name) => `<th scope="col">${name}</th>`).join('') : '';
-  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${!d.copilot && d.units === 0 ? '<td>No legacy usage recorded</td>' : cell(value(d))}${anySplit ? STACK.map((name) =>
+  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${!d.copilot && d.units === 0 ? '<td>No usage recorded</td>' : cell(value(d))}${anySplit ? STACK.map((name) =>
     cell(value(d) === null ? null : rolesOf(d)[name] ? rolesOf(d)[name].unitsPerMerge : !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
-  return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
-<table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>
+  return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">${shareLine}</p>
+${roles ? `<table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>` : ''}
 ${chart}<details><summary>View as a table</summary><table><caption>Units per merge, last 7 days (Pacific days)</caption>
 <thead><tr><th scope="col">Date</th><th scope="col">Units per merge</th>${roleCols}</tr></thead><tbody>${rows}</tbody></table></details>
 <p class="sub">${cp ? 'Copilot CLI usage units over all merges of both repos; not AI credits. Gaps mean no merges or no usage data, not zero fleet cost.'
-  : 'Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges, no legacy usage, or missing legacy data, not zero fleet cost.'}${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
+  : 'Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges or no usage data, not zero fleet cost.'}${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
 }

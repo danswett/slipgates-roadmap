@@ -70,22 +70,22 @@ test('null ratios and null days are Data unavailable, never zero', () => {
   assert.match(html, /<td>2026-11-18<\/td><td>Data unavailable<\/td>/);
 });
 
-test('Copilot exclusion is explicit and zero legacy units cannot earn a within-target verdict', () => {
+test('Copilot exclusion is explicit and zero units cannot earn a within-target verdict', () => {
   const html = renderCostTile(validateCost(sample({ units: 0, merges: 88, unitsPerMerge: 0,
     roles: {}, coordinationSharePct: null }), NOW), NOW);
-  assert.match(html, /Legacy-only coverage: Copilot CLI usage is excluded/);
-  assert.match(html, /No legacy usage recorded; Copilot cost not measured/);
+  assert.match(html, /Claude Code and Codex units only; Copilot CLI usage is not included/);
+  assert.match(html, /No usage recorded; Copilot cost not measured/);
   assert.doesNotMatch(html, />0<small>|within the 300 target|share is Data unavailable/);
-  assert.match(html, /Gaps mean no merges, no legacy usage, or missing legacy data/);
+  assert.match(html, /Gaps mean no merges or no usage data/);
   assert.match(html, /Updated Nov 23, 12:05[\s ]PM PT/);
   assert.doesNotMatch(html, /Updated 2026-11-23T/);
 });
 
-test('zero legacy series days are unmeasured gaps and labelled rows, never measured zero bars', () => {
+test('zero-unit series days are unmeasured gaps and labelled rows, never measured zero bars', () => {
   const series = sample().series.map(d => ({ ...d, units: 0, merges: 88, unitsPerMerge: 0 }));
   const html = renderCostTile(validateCost(sample({ units: 0, merges: 88, unitsPerMerge: 0,
     roles: {}, coordinationSharePct: null, series }), NOW), NOW);
-  assert.equal((html.match(/<td>No legacy usage recorded<\/td>/g) ?? []).length, 7);
+  assert.equal((html.match(/<td>No usage recorded<\/td>/g) ?? []).length, 7);
   assert.doesNotMatch(html, /class="cost-bar|class="cost-seg|<td>0<\/td>/);
 });
 
@@ -201,10 +201,10 @@ test('the real Copilot-bearing file validates and the tile headlines Copilot uni
   const html = renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW);
   assert.match(html, />246.9<small>units per merge today across 176 merges, target 300 \(within the 300 target\)/);
   assert.match(html, /<p class="sub partial">partial: 4 of 5 VMs reporting<\/p>/);
-  assert.doesNotMatch(html, /Legacy-only coverage|No legacy usage recorded; Copilot cost not measured/);
+  assert.doesNotMatch(html, /Claude Code and Codex units only|No usage recorded; Copilot cost not measured/);
   assert.match(html, /<td>2026-12-02<\/td><td>246.9<\/td>/);
   assert.match(html, /<td>2026-11-29<\/td><td>626.4<\/td>/);  // legacy days keep their numbers
-  assert.match(html, /<td>2026-12-01<\/td><td>No legacy usage recorded<\/td>/);  // neither source: a gap, not 0
+  assert.match(html, /<td>2026-12-01<\/td><td>No usage recorded<\/td>/);  // neither source: a gap, not 0
   assert.equal((html.match(/class="cost-bar|class="cost-day/g) ?? []).length, 3);
 });
 
@@ -220,7 +220,7 @@ test('Copilot byRole splits the roles only when it has roles other than Other', 
   const split = renderCostTile(validateCost(realWith({ ...REAL.copilot, byRole }), REAL_NOW), REAL_NOW);
   assert.match(split, /<th scope="row">Builder<\/th><td>5.7<\/td><td>1000<\/td>/);
   assert.match(split, /33.3% of Copilot units/);
-  assert.doesNotMatch(renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW), /<th scope="row">/);
+  assert.doesNotMatch(renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW), /<th scope="row">(Builder|Lead)</);
 });
 
 test('the Copilot object is validated field by field and unknown keys stay invalid', () => {
@@ -248,4 +248,53 @@ test('the page builds from the real Copilot-bearing file and shows the number', 
   const tile = html.match(/<section class="card cost"[\s\S]*?<\/section>/)[0];
   assert.match(tile, />246.9<small>/);
   assert.match(tile, /partial: 4 of 5 VMs reporting/);
+});
+
+const classesOf = (g) => [...g.matchAll(/class="cost-seg (role-\w+)"/g)].map((m) => m[1]);
+const freshReal = () => ({ ...REAL, generatedAt: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') });
+
+test('an Other-only Copilot day is drawn gray as Other, never as Builder, with plain copy and an Other row', () => {
+  const html = renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW);
+  const today = html.match(/<g class="cost-day today"[\s\S]*?<\/g>/)[0];
+  assert.deepEqual(classesOf(today), ['role-other']);
+  assert.doesNotMatch(html, /class="cost-bar today"/);
+  assert.match(html, /<p class="sub">Copilot usage units per merged PR \(both repos\)<\/p>/);
+  assert.match(html, /Role split not available yet/);
+  assert.doesNotMatch(html, /coordination/);
+  assert.match(html, /<th scope="row">Other<\/th><td>246.9<\/td><td>43457<\/td>/);
+  assert.doesNotMatch(html, /<th scope="row">(Builder|Lead|Chief|Reviewer)<\/th>/);
+  assert.match(html, /<span class="swatch role-other"/);
+  assert.match(html, /partial: 4 of 5 VMs reporting/);
+});
+
+test('a Copilot day with several roles draws each role colour and the coordination share', () => {
+  const r = (units) => ({ ...REAL.copilot.byRole.Other, units, unitsPerMerge: Math.round(units / 176 * 10) / 10 });
+  const byRole = { Builder: r(17600), Reviewer: r(8800), Chief: r(4400), Lead: r(8800), Other: r(3857) };
+  const cp = { ...REAL.copilot, byRole };
+  const html = renderCostTile(validateCost(realWith(cp), REAL_NOW), REAL_NOW);
+  const today = html.match(/<g class="cost-day today"[\s\S]*?<\/g>/)[0];
+  assert.deepEqual(classesOf(today), ['role-builder', 'role-reviewer', 'role-chief', 'role-lead', 'role-other']);
+  for (const role of Object.keys(ROLE_CLASS)) assert.match(html, new RegExp(`<th scope="row">${role}</th><td>[\\d.]+</td><td>\\d+</td>`));
+  assert.match(html, /30.4% of Copilot units/);
+  assert.doesNotMatch(html, /Role split not available yet/);
+});
+
+test('no legacy wording appears in any tile state', () => {
+  const zero = sample({ units: 0, merges: 88, unitsPerMerge: 0, roles: {}, coordinationSharePct: null });
+  for (const [cost, now] of [[sample(), NOW], [stacked(), NOW], [zero, NOW], [REAL, REAL_NOW], [sample(), NOW + 4 * 3600000]])
+    assert.doesNotMatch(renderCostTile(validateCost(cost, now), now), /legacy/i);
+  assert.doesNotMatch(build(freshReal()), /legacy/i);
+});
+
+test('an unsplit total bar is neutral gray, not the Builder colour', () => {
+  const css = readFileSync('site/style.css', 'utf8');
+  assert.match(css, /\.cost-bar\{fill:var\(--ab-neutral\)\}/);
+  assert.doesNotMatch(css.match(/\.cost-bar[^}]*\}/g).join(''), /--ab-bridge/);
+});
+test('legacy-source Other-only roles also say the role split is not available', () => {
+  const only = { Other: { units: 1200, unitsPerMerge: 300 } };
+  const html = renderCostTile(validateCost(sample({ roles: only, coordinationSharePct: 0 }), NOW), NOW);
+  assert.match(html, /Role split not available yet/);
+  assert.doesNotMatch(html, /coordination/);
+  assert.match(html, /<th scope="row">Other<\/th><td>300<\/td><td>1200<\/td>/);
 });
