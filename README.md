@@ -79,7 +79,9 @@ and `mergeDay00`-`13`. Counts are integers 0-100000000; totals must sum their bi
 An optional `prsMergedTotal` uses the same integer bounds. The merged-PR tile sums
 it with agent-bridge's public `stats` field `prsMergedTotal` (GitHub's all-time
 merged-only count), including both 24-hour counts. Without the fleet total it
-explicitly says agent-bridge only; without the public total it says Data unavailable.
+explicitly says agent-bridge only; a validated response lacking `prsMergedTotal` adds
+"fleet total absent from this public response". A present zero is included normally.
+Without the public total it says Data unavailable.
 Bins are completed UTC hours/days, oldest first. A missing, invalid, future-dated
 over one minute or over-two-hour-old file shows Fleet counts unavailable only in
 that panel. No private text or rejected payload is rendered or logged.

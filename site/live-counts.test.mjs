@@ -80,6 +80,22 @@ test('fresh fleet data cannot hide the public source age of old HTML', async () 
   assert.match(merged.innerHTML, /agent-bridge Update time unavailable/);
 });
 
+test('a validated legacy fleet response explains its absent total; zero and positive totals still sum', async () => {
+  const value = fleet(); delete value.prsMergedTotal;
+  const merged = { dataset: { total: '100', recent: '17', generatedAt: value.generatedAt }, innerHTML: '' };
+  const root = page(merged), read = async url => new Response(JSON.stringify(url.includes('/fleet-counts.json') ? value : people()));
+  await refreshLiveCounts(root, read);
+  assert.match(merged.innerHTML, /class="stat num">100<\/div>/);
+  assert.match(merged.innerHTML, /17 in the last 24 h; agent-bridge only; fleet total absent from this public response/);
+  for (const total of [0, 99]) {
+    value.prsMergedTotal = total;
+    await refreshLiveCounts(root, read);
+    assert.match(merged.innerHTML, new RegExp(`class="stat num">${100 + total}</div>`));
+    assert.match(merged.innerHTML, /17 in the last 24 h/);
+    assert.doesNotMatch(merged.innerHTML, /agent-bridge only|fleet total absent/);
+  }
+});
+
 test('persisted pageshow rereads both public files but an ordinary pageshow does not', async (t) => {
   const root = { ...page(), addEventListener() {} }, listeners = new Map(), calls = [];
   const globals = ['document', 'addEventListener'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
@@ -121,6 +137,7 @@ test('blocked fleet rereads reset baked merged totals to public-only and show fl
   });
   assert.match(target.innerHTML, /class="stat num">100<\/div>/);
   assert.match(target.innerHTML, /17 in the last 24 h; agent-bridge only/);
+  assert.doesNotMatch(target.innerHTML, /fleet total absent/);
   assert.ok(target.innerHTML.includes(generatedAt));
   assert.doesNotMatch(target.innerHTML, />199<\/div>|slipgates-fleet Updated at/);
   assert.match(reload.targets.fleet.innerHTML, /unavailable/i);

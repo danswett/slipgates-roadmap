@@ -90,14 +90,19 @@ test('merged tile sums validated all-time counts and labels a legacy fleet file 
   const publicAt = combined.match(/data-generated-at="([^"]+)"/)?.[1];
   assert.ok(publicAt && combined.includes(`agent-bridge Updated at <time data-people-generated-at datetime="${publicAt}"`));
   assert.match(combined, /slipgates-fleet Updated at <time/);
-  for (const fleet of [sample(), undefined]) {
+  const legacy = sample();
+  for (const fleet of [legacy, undefined, '{']) {
     const partial = tile(render(fleet).html);
     assert.match(partial, /class="stat num">789<\/div>/);
     assert.match(partial, /17 in the last 24 h/);
     assert.match(partial, /agent-bridge only/);
+    if (fleet === legacy) assert.match(partial, /agent-bridge only; fleet total absent from this public response/);
+    else assert.doesNotMatch(partial, /fleet total absent/);
   }
   const zero = tile(render({ ...counts, prsMergedTotal: 0 }, true, 0).html);
   assert.match(zero, /class="stat num">0<\/div>/);
+  assert.match(zero, /317 in the last 24 h/);
+  assert.doesNotMatch(zero, /agent-bridge only|fleet total absent/);
   const missingPublic = render(counts, true, null);
   assert.match(tile(missingPublic.html), /Data unavailable/);
   assert.doesNotMatch(tile(missingPublic.html), /class="stat num">/);
