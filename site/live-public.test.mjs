@@ -95,3 +95,38 @@ test('data-only publication creates or updates just the live branch with no depl
   await assert.rejects(publishLive(value(), async () => new Response('{}', { status: 403 }),
     { GITHUB_REPOSITORY: 'fixture/roadmap' }), /403/);
 });
+
+// A minimal list element: assigning innerHTML builds nodes for each epic, disclosure, summary and link, as a browser would.
+function epicList(doc) {
+  const list = { dataset: {}, ownerDocument: doc, nodes: [], parentElement: { querySelectorAll: () => [] },
+    querySelectorAll(selector) { return this.nodes.filter(node => selector.split(', ').includes(node.localName)); },
+    set innerHTML(html) {
+      let epic = null;
+      this.nodes = [...html.matchAll(/<li class="card epic[^"]*" data-epic="(\d+)"|<(details|summary)\b|<a href="([^"]+)"/g)].map(([, number, tag, href]) => {
+        if (number) { epic = number; return null; }
+        const own = epic;
+        return { localName: tag ?? 'a', open: false, epic: own, getAttribute: name => name === 'href' ? href ?? null : null,
+          closest: () => own ? { dataset: { epic: own } } : null, focus() { doc.activeElement = this; } };
+      }).filter(Boolean);
+    } };
+  return list;
+}
+const blockedEpic = (number, priority) => ({ number, title: `Epic ${number}`, closed: 1, open: 1, priority_order: priority, open_prs: 0, merged_last_24h: 0,
+  blockers: [9], blockedChildren: [{ number: 100 + number, title: 'Child', blockers: [{ number: 9, title: 'Cause', reason: 'waiting', clearsIt: 'Quality' }] }] });
+test('a reordered epic list restores focus and disclosure by epic number and drops state for removed epics', () => {
+  const { root, parts } = page(), doc = { activeElement: null }, list = epicList(doc), stats = { 'danswett/agent-bridge': {} };
+  parts['.epics'] = list;
+  const apply = (epics, offset) => applyRoadmap(root, { ...value(), updatedAt: new Date(Date.now() + offset).toISOString(), epics, stats }, undefined);
+  const at = (number, localName) => list.nodes.find(node => node.epic === String(number) && node.localName === localName);
+  assert.equal(apply([blockedEpic(1, 1), blockedEpic(2, 2), blockedEpic(3, 3)], 1000), true);
+  at(1, 'details').open = true; at(3, 'details').open = true;
+  doc.activeElement = at(1, 'a');
+  // Epic 1 swaps priority with epic 2 and epic 3 disappears.
+  assert.equal(apply([blockedEpic(1, 2), blockedEpic(2, 1)], 2000), true);
+  assert.deepEqual(list.nodes.filter(node => node.localName === 'details').map(node => [node.epic, node.open]), [['2', false], ['1', true]]);
+  assert.equal(doc.activeElement, at(1, 'a'), 'focus follows epic 1, not its old position');
+  assert.equal(doc.activeElement.getAttribute('href'), 'https://github.com/danswett/agent-bridge/issues/1');
+  doc.activeElement = at(1, 'summary');
+  assert.equal(apply([blockedEpic(2, 1)], 3000), true);
+  assert.ok(!list.nodes.includes(doc.activeElement), 'focus is not moved onto another epic when its epic is gone');
+});

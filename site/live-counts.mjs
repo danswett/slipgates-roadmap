@@ -11,8 +11,11 @@ const rendered = new WeakMap(), liveFleet = new WeakMap();
 function replace(target, html) {
   if (rendered.get(target) === html) return;
   const opened = [...(target.querySelectorAll?.('details') ?? [])].map(details => details.open);
+  const focused = [...(target.querySelectorAll?.('summary') ?? [])].indexOf(target.ownerDocument?.activeElement);
   target.innerHTML = html; rendered.set(target, html);
   [...(target.querySelectorAll?.('details') ?? [])].forEach((details, i) => { details.open = opened[i] ?? false; });
+  // The replaced subtree drops the focused summary; focus its replacement so a background refresh does not interrupt the keyboard user.
+  if (focused >= 0) target.querySelectorAll('summary')[focused]?.focus({ preventScroll: true });
 }
 async function readBounded(response, limit = 65536) {
   if (!response.ok || !response.body) throw new Error('Public counts unavailable');

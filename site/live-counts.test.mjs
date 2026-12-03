@@ -150,3 +150,28 @@ test('a late response from before page resume cannot replace the newer unavailab
   replies.forEach(reply => reply()); await old;
   for (const target of Object.values(root.targets)) assert.match(target.innerHTML, /unavailable/i);
 });
+
+test('a changed cost subtree returns focus and open state to the replacement summary', async t => {
+  t.mock.method(console, 'error', () => {});
+  const doc = { activeElement: null }, target = { dataset: {}, ownerDocument: doc, nodes: [],
+    querySelectorAll(selector) { return this.nodes.filter(node => selector.split(', ').includes(node.localName)); },
+    set innerHTML(html) {
+      this.html = html; this.nodes = [...html.matchAll(/<(details|summary)\b/g)].map(([, localName]) => ({ localName, open: false, focus() { doc.activeElement = this; } }));
+    }, get innerHTML() { return this.html; } };
+  const root = page(), select = root.querySelector;
+  root.querySelector = selector => selector === '[aria-labelledby="h-cost"]' ? { parentElement: target } : select(selector);
+  const day = new Date().toISOString().slice(0, 10), generatedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const cost = units => ({ schema: 1, generatedAt, day, units, merges: 1, unitsPerMerge: units, coordinationSharePct: null, roles: {},
+    series: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.parse(day) - (6 - i) * 86400000).toISOString().slice(0, 10),
+      units, merges: 1, unitsPerMerge: units, coordinationSharePct: null })) });
+  const read = units => async url => url.includes('/cost.json') ? new Response(JSON.stringify(cost(units))) : request()(url);
+  await refreshLiveCounts(root, read(1));
+  const before = target.nodes.find(node => node.localName === 'summary');
+  assert.ok(before, 'the cost tile has a disclosure summary');
+  target.nodes.find(node => node.localName === 'details').open = true; doc.activeElement = before;
+  await refreshLiveCounts(root, read(2), true);
+  const after = target.nodes.find(node => node.localName === 'summary');
+  assert.notEqual(after, before, 'the subtree was replaced');
+  assert.equal(doc.activeElement, after, 'the replacement summary has keyboard focus');
+  assert.equal(target.nodes.find(node => node.localName === 'details').open, true);
+});

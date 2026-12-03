@@ -23,18 +23,29 @@ export function digest(html) {
 }
 // sumHtml: the markup the sum covers when the stamped markup also carries time-dependent badges.
 export const stamped = (html, sumHtml = html) => html.replace(/^(<[a-z][^>]*)>/, (tag, open) => `${open} data-sum="${digest(sumHtml)}">`);
-// Replaces a subtree only when its markup changed, keeping open disclosures and keyboard focus by position.
+// Pairs each matching node with a stable key: its epic number (data-epic), element name, link target and order among identical keys.
+// A reorder or insertion therefore never moves state to a different epic.
+function keyed(el, selector) {
+  const seen = new Map();
+  return [...el.querySelectorAll(selector)].map(node => {
+    const base = `${node.closest('[data-epic]')?.dataset.epic ?? ''}|${node.localName}|${node.getAttribute('href') ?? ''}`;
+    const n = seen.get(base) ?? 0; seen.set(base, n + 1);
+    return [`${base}|${n}`, node];
+  });
+}
+// Replaces a subtree only when its markup changed, keeping open disclosures and keyboard focus by stable key.
+// State whose key is gone from the new markup is dropped.
 function keep(el, html, inner = false, sumHtml = html) {
   const sum = digest(sumHtml);
   if (el.dataset.sum === sum) return el;
-  const doc = el.ownerDocument, open = [...el.querySelectorAll('details')].map(d => d.open);
-  const focused = [...el.querySelectorAll('summary, a')].indexOf(doc.activeElement);
+  const doc = el.ownerDocument, open = new Map(keyed(el, 'details').map(([key, d]) => [key, d.open]));
+  const focused = keyed(el, 'summary, a').find(([, node]) => node === doc.activeElement)?.[0];
   let next = el;
   if (inner) el.innerHTML = html;
   else { const t = doc.createElement('template'); t.innerHTML = html; next = t.content.firstElementChild; el.replaceWith(next); }
   next.dataset.sum = sum;
-  next.querySelectorAll('details').forEach((d, i) => { d.open = open[i] ?? d.open; });
-  if (focused >= 0) next.querySelectorAll('summary, a')[focused]?.focus({ preventScroll: true });
+  keyed(next, 'details').forEach(([key, d]) => { d.open = open.get(key) ?? d.open; });
+  if (focused !== undefined) keyed(next, 'summary, a').find(([key]) => key === focused)?.[1].focus({ preventScroll: true });
   return next;
 }
 // The empty sections a page deployed without data lacks; applyRoadmap fills them like a built page.
