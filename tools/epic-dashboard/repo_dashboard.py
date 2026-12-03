@@ -19,6 +19,7 @@ PAGE = "pageInfo{hasNextPage endCursor} nodes"
 ROOT = 'repository(owner:"danswett",name:"agent-bridge")'
 REFERENCE = re.compile(r"(?:(?:https://github\.com/)?([\w.-]+/[\w.-]+)(?:/issues/|#)|#)(\d+)")
 ROLES = {"Engineering", "Quality", "Product", "SRE", "Creative", "Migration", "Owner"}
+MAX_SUB_ISSUE_DEPTH = 3
 
 
 def body_blockers(issue):
@@ -101,16 +102,53 @@ def failure_detail(error):
     return line or f"gh exited {error.returncode} with no output"
 
 
+def complete_nodes(connection, name, more=False):
+    if (not isinstance(connection, dict) or not isinstance(connection.get("nodes"), list) or
+            not isinstance(connection.get("pageInfo"), dict) or
+            connection["pageInfo"].get("hasNextPage") is not more or
+            any(not isinstance(node, dict) for node in connection["nodes"])):
+        raise ValueError(f"Incomplete {name}")
+    return connection["nodes"]
+
+
+def issue_complete(issue, linked=False):
+    if issue.get("state") not in ("OPEN", "CLOSED"):
+        raise ValueError("Unknown issue state")
+    fields = ("labels", "blockedBy") + (("closedByPullRequestsReferences",) if linked else ())
+    for field in fields:
+        name = {"labels": "issue labels", "blockedBy": "blocker relations",
+                "closedByPullRequestsReferences": "linked pull requests"}[field]
+        items = complete_nodes(issue.get(field), name)
+        if field != "labels":
+            for item in items:
+                if item.get("repository", {}).get("nameWithOwner", R) == R:
+                    blocker_is_open(item.get("state"))
+
+
 def nodes(query, path):
     pages = json.loads(run("gh", "api", "graphql", "--paginate", "--slurp", "-f", f"query={query}"))
-    result = []
-    for page in pages:
+    name = "sub-issues" if path[-1] == "subIssues" else path[-1]
+    if not isinstance(pages, list) or not pages:
+        raise ValueError(f"Incomplete {name}")
+    result, cursors = [], set()
+    for index, page in enumerate(pages):
+        if not isinstance(page, dict):
+            raise ValueError(f"Incomplete {name}")
         if page.get("errors"):
             raise ValueError("GitHub query failed")
-        connection = page["data"]
-        for key in path:
-            connection = connection[key]
-        result.extend(connection["nodes"])
+        try:
+            connection = page["data"]
+            for key in path:
+                connection = connection[key]
+        except (KeyError, TypeError):
+            raise ValueError(f"Incomplete {name}") from None
+        more = index < len(pages) - 1
+        result.extend(complete_nodes(connection, name, more))
+        if more:
+            cursor = connection["pageInfo"].get("endCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                raise ValueError(f"Incomplete {name}")
+            cursors.add(cursor)
     return result
 
 
@@ -118,13 +156,34 @@ def read(previous=None, previous_at=None):
     epics = nodes(f'query($endCursor:String){{{ROOT}{{issues(first:100,after:$endCursor,'
                   f'labels:["epic"],states:[OPEN,CLOSED]){{{PAGE}{{{FIELDS}}}}}}}}}',
                   ("repository", "issues"))
+    epics = [epic for epic in epics if not is_followup(epic)]
+    children_by_number = {}
     for epic in epics:
-        epic["children"] = nodes(
-            f'query($endCursor:String){{{ROOT}{{issue(number:{epic["number"]}){{'
-            f'subIssues(first:100,after:$endCursor){{{PAGE}{{{FIELDS} '
-            'closedByPullRequestsReferences(first:100,includeClosedPrs:true){'
-            'pageInfo{hasNextPage} nodes{number state mergedAt repository{nameWithOwner}}}}}}}}',
-            ("repository", "issue", "subIssues"))
+        issue_complete(epic)
+        children, visited = [], {epic["number"]}
+        pending = [(epic["number"], 0)]
+        for number, depth in pending:
+            if number not in children_by_number:
+                children_by_number[number] = nodes(
+                    f'query($endCursor:String){{{ROOT}{{issue(number:{number}){{'
+                    f'subIssues(first:100,after:$endCursor){{{PAGE}{{{FIELDS} '
+                    'closedByPullRequestsReferences(first:100,includeClosedPrs:true){'
+                    'pageInfo{hasNextPage} nodes{number state mergedAt repository{nameWithOwner}}}}}}}}',
+                    ("repository", "issue", "subIssues"))
+            for child in children_by_number[number]:
+                repository = child.get("repository")
+                if not isinstance(repository, dict) or not isinstance(repository.get("nameWithOwner"), str):
+                    raise ValueError("Incomplete issue repository")
+                if (repository["nameWithOwner"] != R or
+                        is_followup(child) or child["number"] in visited):
+                    continue
+                issue_complete(child, linked=True)
+                if depth >= MAX_SUB_ISSUE_DEPTH:
+                    raise ValueError(f"Incomplete sub-issues: maximum depth {MAX_SUB_ISSUE_DEPTH} exceeded")
+                visited.add(child["number"])
+                children.append(child)
+                pending.append((child["number"], depth + 1))
+        epic["children"] = children
     priority = json.loads(run("gh", "api", f"repos/{R}/issues/696"))["body"]
     epics = public_epics(epics)
     issues = [issue for epic in epics for issue in [epic, *epic["children"]]]

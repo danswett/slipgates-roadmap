@@ -21,3 +21,12 @@ receipts and ready latency still need the full 30-day PR history, read last with
 updated in 30 days (one alias, no extra request); when that needs more pages of 50 than the budget has left, the read is not started and the
 reason says so (`Data unavailable: <repo> pulls: N pull requests updated in 30 days need M requests`). If it is cut short only those are
 `Data unavailable`, never the merge tiles. The merge counts run before the commit paging, so commit volume cannot starve them. A failed merge-count read keeps the last good value (`--previous`), labelled stale.
+
+Planned epic children include unique public descendants through three sub-issue edges.
+Breadth-first traversal seeds each epic's visited set with its root; shared adjacency
+is cached, not shared visitation, so nested epics retain independent rollups.
+Private nodes and `is_followup` containers are excluded before traversal.
+Every page and required issue/labels/PR/blocker connection must be complete.
+Boundary nodes are queried too: an unseen eligible child beyond three edges raises
+`ValueError`/Data unavailable, never a successful truncated total. The flat children
+and generated JSON/Markdown schemas, blocker precedence and previous-data paths stay unchanged.
