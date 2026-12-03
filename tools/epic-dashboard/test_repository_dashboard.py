@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import subprocess
 import unittest
@@ -107,8 +108,10 @@ class RepositoryDashboardTests(unittest.TestCase):
             sleep.assert_not_called()
 
     def test_paginated_reads_reject_graphql_errors(self):
-        pages = [{"data":{"repository":{"issues":{"nodes":[{"number":749}]}}}},
-                 {"data":{"repository":{"issues":{"nodes":[{"number":750}]}}}}]
+        pages = [{"data":{"repository":{"issues":{"nodes":[{"number":749}],
+                   "pageInfo":{"hasNextPage":True,"endCursor":"next"}}}}},
+                 {"data":{"repository":{"issues":{"nodes":[{"number":750}],
+                   "pageInfo":{"hasNextPage":False}}}}}]
         with patch.object(repo, "run", return_value=json.dumps(pages)) as run:
             self.assertEqual([749, 750], [i["number"] for i in repo.nodes("query", ("repository", "issues"))])
             self.assertIn("--paginate", run.call_args.args)
@@ -138,11 +141,12 @@ class RepositoryDashboardTests(unittest.TestCase):
 class BlockerTests(unittest.TestCase):
     def setUp(self):
         self.child = dict(number=209, title="Blocked slice", state="OPEN", body="",
-                          labels={"nodes": [{"name": "blocked"}]},
+                          repository={"nameWithOwner": repo.R},
+                          labels={"nodes": [{"name": "blocked"}], "pageInfo": {"hasNextPage": False}},
                           blockedBy={"nodes": [], "pageInfo": {"hasNextPage": False}},
                           closedByPullRequestsReferences={"nodes": [], "pageInfo": {"hasNextPage": False}})
         self.epic = dict(number=750, title="Reliability", state="OPEN", body="",
-                         labels={"nodes": []}, children=[self.child],
+                         labels={"nodes": [], "pageInfo": {"hasNextPage": False}}, children=[self.child],
                          blockedBy={"nodes": [], "pageInfo": {"hasNextPage": False}})
         self.snapshot = {"epics": [self.epic], "priority_body": "",
                          "blocker_titles": {"55": "Roster", "12": "Reply"},
@@ -306,7 +310,7 @@ class BlockerTests(unittest.TestCase):
     def test_read_fetches_bodies_relations_and_only_public_fallback_titles(self):
         self.child["body"] = "Blocked by #55 and danswett/slipgates-fleet#313"
         epic = {k: v for k, v in self.epic.items() if k != "children"}
-        with patch.object(repo, "nodes", side_effect=[[epic], [self.child]]) as nodes, \
+        with patch.object(repo, "nodes", side_effect=[[epic], [self.child], []]) as nodes, \
              patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
                                                     json.dumps({"title": "Roster", "state": "closed"})]) as run, \
              patch.object(repo, "collect", return_value={}) as collect:
@@ -330,7 +334,7 @@ class BlockerTests(unittest.TestCase):
         self.child["body"] = "Blocked by #55"
         for state in ("unknown", None):
             with self.subTest(state=state), \
-                 patch.object(repo, "nodes", side_effect=[[dict(self.epic)], [dict(self.child)]]), \
+                 patch.object(repo, "nodes", side_effect=[[dict(self.epic)], [dict(self.child)], []]), \
                  patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
                      json.dumps({"title": "Roster", "state": state})]), \
                  patch.object(repo, "collect", return_value={}):
@@ -344,7 +348,7 @@ class BlockerTests(unittest.TestCase):
         self.child["state"] = "CLOSED"
         other = dict(self.child, number=210, title="Another slice", state="OPEN")
         epic = {k: v for k, v in self.epic.items() if k != "children"}
-        with patch.object(repo, "nodes", side_effect=[[epic], [self.child, other]]), \
+        with patch.object(repo, "nodes", side_effect=[[epic], [self.child, other], [], []]), \
              patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
                                                     json.dumps({"title": "Roster", "state": "open"})]) as run, \
              patch.object(repo, "collect", return_value={}):
@@ -353,3 +357,184 @@ class BlockerTests(unittest.TestCase):
         self.assertEqual({"750": "OPEN", "209": "CLOSED", "210": "OPEN", "55": "OPEN"},
                          data["blocker_states"])
         self.assertEqual([55], [b["number"] for b in repo.generate(data)[0]["epics"][0]["blockerDetails"]])
+
+
+class DescendantRollupTests(unittest.TestCase):
+    def issue(self, number, state="OPEN", **fields):
+        return dict(number=number, title=f"Slice {number}", state=state, body="",
+                    repository={"nameWithOwner": repo.R},
+                    labels={"nodes": [], "pageInfo": {"hasNextPage": False}},
+                    blockedBy={"nodes": [], "pageInfo": {"hasNextPage": False}},
+                    closedByPullRequestsReferences={"nodes": [], "pageInfo": {"hasNextPage": False}},
+                    **fields)
+
+    def setUp(self):
+        self.epics = [self.issue(750)]
+        self.child, self.grandchild = self.issue(209), self.issue(220, "CLOSED")
+        self.graph = {750: [self.child], 209: [self.grandchild]}
+        self.pages, self.incomplete, self.queries = {}, set(), []
+        self.damage = None
+
+    def read(self):
+        def run(*args):
+            if args[2] != "graphql":
+                return json.dumps({"body": "", "title": "Roster", "state": "open"})
+            self.assertIn("--paginate", args)
+            self.assertIn("--slurp", args)
+            query = args[-1]
+            if 'labels:["epic"]' in query:
+                return json.dumps([{"data": {"repository": {"issues": {
+                    "nodes": self.epics, "pageInfo": {"hasNextPage": False}}}}}])
+            number = int(re.search(r"issue\(number:(\d+)\)", query)[1])
+            self.queries.append(number)
+            pages = self.pages.get(number, [self.graph.get(number, [])])
+            result = [{"data": {"repository": {"issue": {"subIssues": {
+                "nodes": items, "pageInfo": {"hasNextPage": index < len(pages) - 1 or
+                                           number in self.incomplete, "endCursor": str(index)}}}}}}
+                for index, items in enumerate(pages)]
+            if self.damage and number == 209:
+                self.damage(result)
+            return json.dumps(result)
+        with patch.object(repo, "run", side_effect=run), patch.object(repo, "collect", return_value={}):
+            return repo.read()
+
+    def generate(self):
+        return repo.generate(self.read(), datetime.fromisoformat("2026-11-10T13:00:00+00:00"))[0]
+
+    def test_grandchild_closed_and_open_totals_roll_up(self):
+        for state, counts in [("CLOSED", (1, 1)), ("OPEN", (0, 2))]:
+            with self.subTest(state=state):
+                self.grandchild["state"] = state
+                epic = self.generate()["epics"][0]
+                self.assertEqual(counts, (epic["closed"], epic["open"]))
+
+    def test_grandchild_prs_and_hourly_merges_roll_up_once(self):
+        linked = [{"number": 300, "state": "OPEN", "mergedAt": None},
+                  {"number": 301, "state": "MERGED", "mergedAt": "2026-11-10T12:15:00Z"},
+                  {"number": 302, "state": "OPEN", "mergedAt": None},
+                  {"number": 303, "state": "MERGED", "mergedAt": "2026-11-10T12:30:00Z"}]
+        self.grandchild["closedByPullRequestsReferences"]["nodes"] = linked
+        self.child["closedByPullRequestsReferences"]["nodes"] = linked[:2]
+        epic = self.generate()["epics"][0]
+        self.assertEqual((2, 2), (epic["open_prs"], epic["merged_last_24h"]))
+        self.assertEqual([0] * 23 + [2], epic["merges_per_hour"])
+
+    def test_only_open_grandchildren_roll_up_blockers_and_fallback_titles(self):
+        self.grandchild["body"] = "Blocked by #55: waiting on roster\nClears it: Engineering"
+        for state in ("OPEN", "CLOSED"):
+            with self.subTest(state=state):
+                self.grandchild["state"] = state
+                epic = self.generate()["epics"][0]
+                self.assertEqual([220] if state == "OPEN" else [], epic["blockers"])
+                if state == "OPEN":
+                    self.assertEqual("Roster", epic["blockerDetails"][0]["title"])
+                    self.assertEqual("Engineering", epic["blockedChildren"][0]["clearsIt"])
+
+    def test_cycles_and_shared_descendants_are_counted_once(self):
+        sibling = self.issue(210)
+        self.graph[750].append(sibling)
+        self.graph[210] = [self.grandchild]
+        self.graph[220] = [self.epics[0], self.child]
+        snapshot = self.read()
+        self.assertCountEqual([209, 220, 210], [c["number"] for c in snapshot["epics"][0]["children"]])
+        self.assertEqual(len(set(self.queries)), len(self.queries))
+        epic = repo.generate(snapshot)[0]["epics"][0]
+        self.assertEqual((1, 2), (epic["closed"], epic["open"]))
+
+    def test_paginated_grandchildren_are_all_counted(self):
+        self.pages[209] = [[self.grandchild], [self.issue(221)]]
+        epic = self.generate()["epics"][0]
+        self.assertEqual((1, 2), (epic["closed"], epic["open"]))
+
+    def test_truncated_grandchild_page_fails_visibly(self):
+        self.incomplete.add(209)
+        with self.assertRaisesRegex(ValueError, "Incomplete.*sub-issues"):
+            self.read()
+
+    def test_nested_epic_keeps_its_row_and_shared_descendants(self):
+        self.epics.append(self.child)
+        epics = {epic["number"]: epic for epic in self.generate()["epics"]}
+        self.assertEqual((1, 1), (epics[750]["closed"], epics[750]["open"]))
+        self.assertEqual((1, 0), (epics[209]["closed"], epics[209]["open"]))
+        self.assertEqual(1, self.queries.count(209))
+
+    def test_private_descendants_are_not_counted_or_traversed(self):
+        private = self.issue(220)
+        private.update(title="PRIVATE descendant", repository={"nameWithOwner": "example/private"})
+        sibling = dict(private, number=210)
+        self.graph[209] = [private, sibling, self.grandchild]
+        self.graph[210] = [self.issue(221)]
+        snapshot = self.read()
+        data, body = repo.generate(snapshot)
+        self.assertNotIn("PRIVATE", json.dumps(snapshot) + json.dumps(data) + body)
+        self.assertNotIn(210, self.queries)
+        self.assertEqual((1, 1), (data["epics"][0]["closed"], data["epics"][0]["open"]))
+
+    def test_three_levels_roll_up_but_deeper_reads_fail_visibly(self):
+        self.graph[220] = [self.issue(221)]
+        self.pages[221] = [[self.epics[0], self.child], []]
+        epic = self.generate()["epics"][0]
+        self.assertEqual((1, 2), (epic["closed"], epic["open"]))
+        self.pages.clear()
+        self.graph[221] = [self.issue(222)]
+        with self.assertRaisesRegex(ValueError, "Incomplete.*sub-issues.*depth"):
+            self.read()
+
+    def test_partial_grandchild_metadata_fails_visibly(self):
+        for field, message in [("labels", "Incomplete issue labels"),
+                               ("blockedBy", "Incomplete blocker relations"),
+                               ("closedByPullRequestsReferences", "Incomplete linked pull requests")]:
+            with self.subTest(field=field):
+                self.grandchild["state"] = "OPEN"
+                self.grandchild[field]["pageInfo"]["hasNextPage"] = True
+                with self.assertRaisesRegex(ValueError, message):
+                    self.generate()
+                self.grandchild[field]["pageInfo"]["hasNextPage"] = False
+
+    def test_followup_subtrees_are_excluded_but_public_paths_survive(self):
+        debt = self.issue(210)
+        debt["title"] = "Follow-ups: PRIVATE checklist debt"
+        self.epics.append(debt)
+        self.graph[750].append(debt)
+        self.graph[210] = [self.issue(221), self.grandchild]
+        snapshot = self.read()
+        self.assertNotIn(210, self.queries)
+        self.assertNotIn("PRIVATE", json.dumps(snapshot))
+        self.assertEqual([209, 220], [c["number"] for c in snapshot["epics"][0]["children"]])
+
+    def test_closed_grandchild_relations_keep_precedence_and_label_fallback(self):
+        self.grandchild.update(state="OPEN", body="Blocked by #55")
+        self.grandchild["blockedBy"]["nodes"] = [
+            dict(number=12, title="Reply", state="CLOSED", repository={"nameWithOwner": repo.R})]
+        self.assertFalse(self.generate()["epics"][0]["blocked"])
+        self.grandchild["labels"]["nodes"] = [{"name": "blocked"}]
+        self.assertEqual([None], [b["number"] for b in self.generate()["epics"][0]["blockerDetails"]])
+        self.grandchild["blockedBy"]["nodes"][0]["state"] = "OPEN"
+        self.assertEqual([12], [b["number"] for b in self.generate()["epics"][0]["blockerDetails"]])
+
+    def test_malformed_nested_pages_refuse_complete_totals(self):
+        for damage in (lambda p: p.clear(),
+                       lambda p: p[0]["data"]["repository"]["issue"]["subIssues"].pop("pageInfo"),
+                       lambda p: p[0]["data"]["repository"]["issue"]["subIssues"].update(nodes=None),
+                       lambda p: p[0]["data"]["repository"]["issue"]["subIssues"]["pageInfo"].update(hasNextPage=None)):
+            with self.subTest(damage=damage):
+                self.damage = damage
+                with self.assertRaisesRegex(ValueError, "Incomplete.*sub-issues"):
+                    self.read()
+
+    def test_unknown_or_missing_grandchild_metadata_refuses_acquisition(self):
+        for field in ("state", "repository", "labels", "blockedBy", "closedByPullRequestsReferences"):
+            original = self.grandchild[field]
+            with self.subTest(field=field):
+                self.grandchild[field] = "UNKNOWN" if field == "state" else {"nodes": []}
+                with self.assertRaises(ValueError):
+                    self.read()
+            self.grandchild[field] = original
+        for field in ("blockedBy", "closedByPullRequestsReferences"):
+            self.grandchild[field]["nodes"] = [dict(state="UNKNOWN", repository={"nameWithOwner": repo.R})]
+            with self.subTest(state_field=field), self.assertRaises(ValueError):
+                self.read()
+            self.grandchild[field]["nodes"][0]["repository"] = None
+            with self.assertRaises(ValueError):
+                self.read()
+            self.grandchild[field]["nodes"] = []
