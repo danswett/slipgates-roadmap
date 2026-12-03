@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 from subprocess import CalledProcessError
 from zoneinfo import ZoneInfo
+from followups import summarize_followups
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
@@ -62,6 +63,8 @@ def summarize(source, now):
             missing("builders, review receipts and ready latency (full 30-day PR history not read)")
     if "issue_counts" in source:
         result["issues"] = {"counts": source["issue_counts"]}
+    if "followups" in source:
+        result["followups"] = source["followups"]
     if "prsMergedTotal" in source:
         result["prsMergedTotal"] = source["prsMergedTotal"]
     if "closed_issues" in source and "issues" in result:
@@ -250,12 +253,32 @@ def collect(run, now=None, budget=60, previous=None, previous_at=None):
                 reason = str(error) if isinstance(error, ValueError) else "public API read failed or malformed response"
                 source["unavailable"].append(f"Data unavailable: {repo} {field}: {reason}")
 
+        debt_fields = "nodes{title body createdAt} pageInfo{hasNextPage endCursor}"
+
         def totals():
-            data = graphql("isPrivate open:issues(states:OPEN){totalCount} resolved:issues(states:CLOSED){totalCount}"
+            data = graphql("isPrivate open:issues(first:100,states:OPEN){totalCount " + debt_fields + "} resolved:issues(states:CLOSED){totalCount}"
                            "merged:pullRequests(states:MERGED){totalCount}")
             source["prsMergedTotal"] = data["merged"]["totalCount"]
             opened, resolved = data["open"]["totalCount"], data["resolved"]["totalCount"]
+            source["open_issue_page"] = data["open"]
             return {"total": opened + resolved, "open": opened, "resolved": resolved}
+
+        def debt():
+            page, issues = source["open_issue_page"], []
+            seen = set()
+            while True:
+                issues.extend(page["nodes"])
+                if not page["pageInfo"]["hasNextPage"]:
+                    break
+                cursor = page["pageInfo"]["endCursor"]
+                if not cursor or cursor in seen:
+                    raise ValueError("follow-up pagination did not advance")
+                seen.add(cursor)
+                page = graphql("isPrivate open:issues(first:100,states:OPEN,after:" +
+                               json.dumps(cursor) + "){" + debt_fields + "}")["open"]
+            if len(issues) != source["issue_counts"]["open"]:
+                raise ValueError("Incomplete open issues for follow-up debt")
+            return summarize_followups(issues, now)
 
         page_info = "pageInfo{hasNextPage endCursor}"
         load("issue_counts", totals)
@@ -316,6 +339,7 @@ def collect(run, now=None, budget=60, previous=None, previous_at=None):
         load("runs", lambda: request(f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100")["workflow_runs"])
 
         def long_reads():
+            load("followups", debt)
             load("closed_issues", lambda: pages("issues(first:100,after:CURSOR,states:CLOSED,orderBy:{field:UPDATED_AT,direction:DESC})"
                                               "{nodes{closedAt updatedAt}" + page_info + "}", ("issues",), start - timedelta(days=13)))
             updated = (source.get("merge_counts") or {}).get("pulls_updated")
