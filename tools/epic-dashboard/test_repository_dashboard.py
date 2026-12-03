@@ -1,5 +1,6 @@
 import json
 import tempfile
+import subprocess
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +35,42 @@ class RepositoryDashboardTests(unittest.TestCase):
                 repo.main()
             self.assertIn("Data unavailable: incomplete sub-issues", body.read_text())
             self.assertEqual("incomplete sub-issues", json.loads(output.read_text())["error"])
+
+    def test_previous_file_supplies_last_good_stats_and_its_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = Path(directory) / "data.json", Path(directory) / "body.md", Path(directory) / "prev.json"
+            prev.write_text(json.dumps({"updatedAt": "2026-11-23T20:00:00+00:00", "stats": {"r": {"commits": {"total": 5}}}}))
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                  patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(prev)]):
+                repo.main()
+            read.assert_called_once_with({"r": {"commits": {"total": 5}}}, "2026-11-23T20:00:00+00:00")
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                  patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(Path(directory) / "none.json")]):
+                repo.main()  # a missing or unreadable previous file is just no earlier value
+            read.assert_called_once_with(None, None)
+
+    def test_a_previous_file_nested_too_deep_for_json_is_ignored_not_fatal(self):
+        # roadmap #37 review: json.loads raises RecursionError on a deeply nested file, which main() did not catch
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = Path(directory) / "data.json", Path(directory) / "body.md", Path(directory) / "prev.json"
+            prev.write_text("[" * 100000 + "]" * 100000)
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                     patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(prev)]):
+                repo.main()
+            read.assert_called_once_with(None, None)
+
+    def test_a_failed_gh_call_says_why_in_the_unavailable_reason_without_secrets(self):
+        error = subprocess.CalledProcessError(1, ["gh", "api", "graphql"], output="",
+                                              stderr="gh: API rate limit exceeded for installation (HTTP 403)\nsecond line")
+        with tempfile.TemporaryDirectory() as directory:
+            output, body = Path(directory) / "data.json", Path(directory) / "body.md"
+            with patch.object(repo, "read", side_effect=error), \
+                 patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body)]):
+                repo.main()
+            reason = json.loads(output.read_text())["error"]
+            self.assertIn("Repository read failed (CalledProcessError)", reason)
+            self.assertIn("API rate limit exceeded", reason)
+            self.assertNotIn("second line", reason)
+        self.assertEqual("gh exited 1 with no output", repo.failure_detail(
+            subprocess.CalledProcessError(1, ["gh"], output="", stderr="  \n")))
+        self.assertLessEqual(len(repo.failure_detail(subprocess.CalledProcessError(1, ["gh"], stderr="x" * 900))), 200)
 
     def test_paginated_reads_reject_graphql_errors(self):
         pages = [{"data":{"repository":{"issues":{"nodes":[{"number":749}]}}}},

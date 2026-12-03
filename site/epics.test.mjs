@@ -27,7 +27,7 @@ test('every public epic has progress, child counts, PRs and blockers in D1 roadm
     epic(750, { priority_order: 1 }),
     epic(997, { priority_order: 0, repository: 'danswett/slipgates-fleet', title: 'PRIVATE_SENTINEL' }),
   ]);
-  const rows = [...html.matchAll(/<li class="[^"]*\bepic\b[^"]*">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  const rows = [...html.matchAll(/<li class="[^"]*\bepic\b[^"]*"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
   assert.equal(rows.length, 3);
   assert.deepEqual(rows.map((row) => Number(row.match(/issues\/(\d+)/)[1])), [750, 728, 749]);
   for (const row of rows) {
@@ -57,7 +57,7 @@ const blockedEpic = (children, details = children.flatMap(c => c.blockers)) => e
   { blockers: children.map(c => c.number), blocked: true, blockedChildren: children, blockerDetails: details });
 
 const summary = (html) => {
-  const card = html.match(/<section class="card block" aria-labelledby="h-bl">([\s\S]*?)<\/section>/);
+  const card = html.match(/<section class="card block" aria-labelledby="h-bl"[^>]*>([\s\S]*?)<\/section>/);
   assert.ok(card, 'standalone Blockers card is present');
   return card[1];
 };
@@ -132,7 +132,7 @@ test('empty and completed epics keep honest progress without false completion', 
   const { html } = render([epic(800, { closed: 0, open: 0, open_prs: 0, merged_last_24h: 0 }),
     epic(801, { closed: 3, open: 0, state: 'CLOSED' }),
     epic(802, { closed: 0, open: 0, state: 'CLOSED', open_prs: 0, merged_last_24h: 0 })]);
-  const rows = [...html.matchAll(/<li class="[^"]*\bepic\b[^"]*">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  const rows = [...html.matchAll(/<li class="[^"]*\bepic\b[^"]*"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
   assert.equal(rows.length, 3);
   assert.match(rows[0], /No slices planned/);
   assert.doesNotMatch(rows[0], /class="pct|role="progressbar"|0 of 0|chip done|NaN|Infinity/);

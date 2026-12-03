@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const workflow = () => readFileSync('.github/workflows/pages.yml', 'utf8').replaceAll('\r\n', '\n');
-const job = (name) => workflow().split(`  ${name}:\n`)[1]?.split(/\n  \w+:\n/)[0] ?? '';
+const workflow = (file = 'pages.yml') => readFileSync(`.github/workflows/${file}`, 'utf8').replaceAll('\r\n', '\n');
+const job = (name, file) => workflow(file).split(`  ${name}:\n`)[1]?.split(/\n  \w+:\n/)[0] ?? '';
 const assertLocalFreshnessScript = (html) => {
   assert.deepEqual([...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)].map(([script]) => script),
     ['<script type="module" src="live-counts.mjs"></script>']);
   assert.equal(html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1],
-    "default-src 'none'; script-src 'self'; connect-src https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'");
+    "default-src 'none'; script-src 'self'; connect-src https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/ https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'");
   assert.doesNotMatch(html, /<(?:link|img|iframe)\b[^>]*\b(?:src|href)=["'](?:https?:)?\/\//i);
 };
 
@@ -35,10 +35,12 @@ test('data failure cannot skip the token-free build or main-only serialized depl
 });
 
 test('five-minute and manual refresh include a separate scoped keepalive', () => {
-  assert.match(workflow(), /cron: '\*\/5 \* \* \* \*'/);
+  assert.match(workflow(), /cron: '3,18,33,48 \* \* \* \*'/);
   assert.match(workflow(), /workflow_dispatch:/);
-  assert.match(job('keepalive'), /actions: write/);
+  assert.match(job('keepalive'), /permissions:\n\s+actions: write\n\s+steps:/);
   assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/pages.yml\/enable/);
+  assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/freshness\.yml\/enable/);
+  assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/live-data\.yml\/enable/);
   assert.doesNotMatch(job('build') + job('data'), /actions: write|\/enable/);
 });
 
@@ -49,6 +51,20 @@ test('data job runs the merged D1/D4 generator with its read-only token and time
   assert.match(job('data'), /updatedAt/);
   assert.match(job('data'), /name: roadmap-data/);
   assert.doesNotMatch(job('data'), /--write|npm|secrets\./);
+});
+
+test('the live collector carries last good values with --previous, like the Pages collector', () => {
+  const data = job('data', 'live-data.yml');
+  assert.match(data, /actions: read/);
+  assert.match(data, /continue-on-error: true\n[\s\S]*actions\/workflows\/live-data\.yml\/runs\?branch=main&status=success&per_page=1/);
+  assert.match(data, /gh run download "\$run_id" --repo "\$GITHUB_REPOSITORY" --name roadmap-live-data --dir previous/);
+  assert.match(data, /if \[ -f previous\/roadmap\.json \]; then set -- --previous previous\/roadmap\.json; else set --; fi\n\s*python tools\/epic-dashboard\/repo_dashboard\.py [^\n]* "\$@"/);
+  assert.doesNotMatch(data, /: write|secrets\./);
+});
+
+test('the Pages build never deploys a page without tiles', () => {
+  assert.match(job('build'), /run: node site\/build\.mjs data\/roadmap\.json _site --require-data\n/);
+  assert.match(job('deploy'), /needs: build/);
 });
 
 test('fresh D1/D4 data renders agent-bridge only, its update time and safe totals', () => {
@@ -130,4 +146,37 @@ test('partial tiles use one muted unavailable note and preserve the real merge c
     assert.match(html, /17 in the last 24 h<\/div><div class="none">Data unavailable/);
     assert.match(html, /<footer>.*private slipgates-fleet epics.*No cookies or trackers\. Counts read from public GitHub\./s);
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('--require-data fails the build instead of publishing the unavailable page, so the last good page stays', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'roadmap-require-'));
+  try {
+    const data = join(dir, 'data.json');
+    const stats = { 'danswett/agent-bridge': { commits: { total: 1 }, issues: { counts: { resolved: 1, total: 2 } }, merges: { last_24_hours: 17 } } };
+    const fresh = { updatedAt: new Date().toISOString(), epics: [], stats };
+    const build = (out) => spawnSync(process.execPath, ['site/build.mjs', data, out, '--require-data'], { encoding: 'utf8' });
+    for (const [name, body] of [['an error from the read', { ...fresh, error: 'Repository read failed (CalledProcessError)' }],
+      ['an out-of-date artifact', { ...fresh, updatedAt: new Date(Date.now() - 3600000).toISOString() }],
+      ['invalid epics', { ...fresh, epics: null }], ['invalid JSON', null]]) {
+      writeFileSync(data, body === null ? '{' : JSON.stringify(body));
+      const out = join(dir, `out-${name.replaceAll(' ', '-')}`);
+      const run = build(out);
+      assert.equal(run.status, 1, `${name}: ${run.stderr}`);
+      assert.match(run.stderr, /Data unavailable/);
+      assert.equal(existsSync(join(out, 'index.html')), false, `${name} must not write a page`);
+    }
+    rmSync(data);
+    const missing = build(join(dir, 'out-missing'));
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.equal(existsSync(join(dir, 'out-missing', 'index.html')), false);
+    writeFileSync(data, JSON.stringify(fresh));
+    const ok = build(join(dir, 'out-fresh'));
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.ok(existsSync(join(dir, 'out-fresh', 'index.html')));
+    // Without the flag nothing changes: the unavailable page is still the default for local runs and tests.
+    writeFileSync(data, JSON.stringify({ ...fresh, error: 'Repository read failed' }));
+    const plain = spawnSync(process.execPath, ['site/build.mjs', data, join(dir, 'out-plain')], { encoding: 'utf8' });
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(readFileSync(join(dir, 'out-plain', 'index.html'), 'utf8'), /Data unavailable/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
