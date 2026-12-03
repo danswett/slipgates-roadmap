@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from stats import collect
+from followups import is_followup
 
 R = "danswett/agent-bridge"
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -37,8 +38,8 @@ def owner_role(issue):
 
 def public_epics(epics):
     return [dict(epic, children=[c for c in epic["children"]
-                                if c.get("repository", {}).get("nameWithOwner", R) == R])
-            for epic in epics]
+                                if c.get("repository", {}).get("nameWithOwner", R) == R and not is_followup(c)])
+            for epic in epics if not is_followup(epic)]
 
 
 def blocker_details(issue, titles, labels):
