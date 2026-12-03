@@ -144,7 +144,7 @@ People counts come only from public `people-at-work.json` on `fleet-counts`,
 fetched without credentials. Exactly `schema: 1`, UTC `generatedAt`, and integer
 `builders`/`reviewers` from 0 to 1000 are accepted. Missing/invalid files, extra
 keys, times over one minute ahead or over 15 minutes old show Data unavailable.
-At view time the browser fetches the three fixed public aggregate files without credentials
+At view time the browser fetches four fixed public aggregate files without credentials
 or referrers, disallows redirects, and enforces 10 seconds and 64 KB per response.
 The same schema validators run in Node and the browser. Valid counts older than
 15 minutes keep their producer time with Stale; invalid, blocked or timed-out
@@ -158,6 +158,19 @@ without reloading: public tiles, charts and epics use `live-data/roadmap.json`;
 people, private fleet aggregates and cost use their existing public aggregate files.
 Each request has `?t=<epoch>` AND `cache: no-store`; age labels use the data's
 original timestamp, never the fetch time. Failed public reads preserve dated values.
+
+The fourth fixed file is `fleet-inflight.json`, beside `fleet-counts.json`,
+`people-at-work.json` and `cost.json`. It is counts only, labelled Private
+slipgates-fleet work (counts only). Exact keys: schema 1, UTC generatedAt, open,
+draft, conflict, ciRed, ciRunning, inReview, armed, stalled; integers 0-100000.
+The five primary status counts sum to open minus draft; stalled cannot exceed open.
+Unlike the other aggregates, missing/invalid/blocked data, over-one-minute-future
+or over-two-hour-old counts become Private fleet work: counts unavailable in
+this tile only; no retained count is used after a failed read. An open page
+expires the tile at the age boundary even without a new response. Fetches use
+10 seconds, 64 KB, no credentials/redirects, cache busting and no-store.
+The private producer is not changed here and requires SRE/Chief admission;
+until it publishes this file, counts unavailable is expected.
 A carried commits or merged value (`stale_since`) keeps its Stale badge and last good
 time after a live refresh. A refresh replaces a chart, epic or blocker subtree only
 when its markup digest (`data-sum`) changed, keeping open disclosures and focus. A

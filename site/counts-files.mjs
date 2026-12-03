@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { validatePeopleCounts } from './people-at-work.mjs';
 import { validateFleetCounts } from './fleet-counts.mjs';
 import { validateCost } from './cost.mjs';
+import { validateFleetInflight } from './fleet-inflight.mjs';
 
 function readCounts(path, validate, now) {
   let value;
@@ -14,3 +15,4 @@ function readCounts(path, validate, now) {
 export const readPeopleCounts = (path, now = Date.now()) => readCounts(path, (v, at) => validatePeopleCounts(v, at, Infinity), now);
 export const readFleetCounts = (path) => readCounts(path, (v, at) => validateFleetCounts(v, at, Infinity), Date.now());
 export const readCostFile = (path) => readCounts(path, validateCost, Date.now());
+export const readFleetInflight = (path) => readCounts(path, validateFleetInflight, Date.now());

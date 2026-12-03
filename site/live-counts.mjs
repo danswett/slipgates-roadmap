@@ -4,6 +4,7 @@ import { updatePeopleFreshness } from './people-freshness.mjs';
 import { validateCost, renderCostTile } from './cost.mjs';
 import { applyRoadmap, liveAgeText, updateLiveAge, refreshActiveWork, setupActiveWork } from './live-public.mjs';
 import { staleBadge } from './stale.mjs';
+import { validateFleetInflight, renderFleetInflight } from './fleet-inflight.mjs';
 
 const source = 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/';
 const unavailable = '<div class="none">Unavailable</div>';
@@ -39,6 +40,14 @@ async function readBounded(response, limit = 65536) {
   } finally { await reader.cancel(); }
 }
 
+export function expireInflight(root, now = Date.now()) {
+  const target = root.querySelector('[data-live-counts="inflight"]'), at = target?.dataset?.inflightGeneratedAt;
+  if (at && (now - Date.parse(at) > 7200000 || now - Date.parse(at) < -60000)) {
+    replace(target, renderFleetInflight()); lastGood.delete(target);
+    target.dataset.liveState = 'unavailable'; target.dataset.inflightGeneratedAt = '';
+  }
+}
+
 export async function refreshLiveCounts(root, request = globalThis.fetch, preserve = false) {
   active.get(root)?.forEach(controller => controller.abort());
   const controllers = []; active.set(root, controllers);
@@ -56,10 +65,11 @@ export async function refreshLiveCounts(root, request = globalThis.fetch, preser
     ['people', 'people-at-work.json', validatePeopleCounts, renderPeopleCounts],
     ['fleet', 'fleet-counts.json', validateFleetCounts, renderFleetCounts],
     ['cost', 'cost.json', validateCost, renderCostTile],
+    ['inflight', 'fleet-inflight.json', validateFleetInflight, renderFleetInflight],
   ].map(async ([kind, file, validate, render]) => {
     const target = kind === 'cost' ? root.querySelector('[aria-labelledby="h-cost"]')?.parentElement : root.querySelector(`[data-live-counts="${kind}"]`);
     if (!target) return;
-    const fallback = kind === 'fleet' ? renderFleetCounts() : kind === 'cost' ? renderCostTile() : unavailable;
+    const fallback = kind === 'fleet' ? renderFleetCounts() : kind === 'cost' ? renderCostTile() : kind === 'inflight' ? renderFleetInflight() : unavailable;
     if (!preserve && !lastGood.has(target)) { rendered.delete(target); replace(target, fallback); }
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
     controllers.push(controller);
@@ -73,6 +83,7 @@ export async function refreshLiveCounts(root, request = globalThis.fetch, preser
       replace(target, html);
       lastGood.set(target, { html, generatedAt: value.generatedAt });
       if (kind === 'cost') target.dataset.costGeneratedAt = value.generatedAt;
+      if (kind === 'inflight') target.dataset.inflightGeneratedAt = value.generatedAt;
       if (kind === 'fleet') {
         liveFleet.set(root, value);
         updateMerged();
@@ -81,7 +92,8 @@ export async function refreshLiveCounts(root, request = globalThis.fetch, preser
     } catch {
       if (active.get(root) !== controllers) return;
       console.error('Live counts unavailable.');
-      const good = lastGood.get(target);
+      const good = kind === 'inflight' ? undefined : lastGood.get(target);
+      if (kind === 'inflight') { lastGood.delete(target); target.dataset.inflightGeneratedAt = ''; }
       replace(target, good ? retained(good.html, good.generatedAt) : fallback);
       if (kind === 'fleet') {
         if (!good) liveFleet.delete(root);
@@ -106,6 +118,7 @@ export async function refreshLivePublic(root, request = globalThis.fetch) {
 
 if (typeof document !== 'undefined') {
   setupActiveWork(document);
+  expireInflight(document);
   let running = false;
   const refresh = async (preserve = false) => {
     if (running) return;
@@ -115,7 +128,7 @@ if (typeof document !== 'undefined') {
   };
   void refresh();
   setInterval(() => { if (!document.hidden) void refresh(true); }, 30000);
-  const update = () => { updatePeopleFreshness(document); updateLiveAge(document); };
+  const update = () => { updatePeopleFreshness(document); updateLiveAge(document); expireInflight(document); };
   setInterval(update, 1000);
   document.addEventListener('visibilitychange', update);
   globalThis.addEventListener('pageshow', (event) => {

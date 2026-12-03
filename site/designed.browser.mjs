@@ -10,7 +10,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
   const dir = mkdtempSync(join(tmpdir(), 'roadmap-design-')), out = join(dir, 'out');
   const data = join(dir, 'data.json'), people = join(dir, 'people.json'), requests = [], failures = [], pending = new Map();
   const raw = 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/';
-  const publicUrls = [`${raw}people-at-work.json`, `${raw}fleet-counts.json`, `${raw}cost.json`, 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/roadmap.json'], expectedFailures = new Set();
+  const publicUrls = [`${raw}people-at-work.json`, `${raw}fleet-counts.json`, `${raw}cost.json`, `${raw}fleet-inflight.json`, 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/roadmap.json'], expectedFailures = new Set();
   let fixtureMode = 'fresh', fixtureAt, publicAt, publicCi, fixtureWork;
   const value = { updatedAt: new Date().toISOString(), totals: { prsMerged: 100 }, people: { builders: 3, reviewers: 2 },
     epics: [{ number: 2, title: 'Finished', closed: 3, open: 0, priority_order: 1, open_prs: 0, merged_last_24h: 4, blockers: [] },
@@ -67,6 +67,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
             : request.url.includes('/cost.json') ? { schema: 1, generatedAt: fixtureAt.replace(/\.\d{3}Z$/, 'Z'), day: value.updatedAt.slice(0, 10),
               units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null, roles: {},
               series: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.parse(value.updatedAt.slice(0, 10)) - (6 - i) * 86400000).toISOString().slice(0, 10), units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null })) }
+            : request.url.includes('/fleet-inflight.json') ? { schema: 1, generatedAt: fixtureAt, open: 8, draft: 1, conflict: 1, ciRed: 1, ciRunning: 2, inReview: 2, armed: 1, stalled: 3 }
             : request.url.includes('/people-at-work.json') ? { schema: 1, generatedAt: fixtureAt, builders: 7, reviewers: 4 }
             : { schema: 1, generatedAt: fixtureAt, issuesOpen: 4, issuesResolved: 9, commits: 12345, prsMerged24h: 0, prsMerged14d: 0, prsMergedTotal: 99,
               ...Object.fromEntries(['Hour', 'Day'].flatMap(unit => Array.from({ length: unit === 'Hour' ? 24 : 14 }, (_, i) => [`merge${unit}${String(i).padStart(2, '0')}`, 0]))) };
@@ -101,6 +102,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
       if (state === 'fresh' || state === 'partial') {
         assert.equal(await evaluate("document.querySelector('[data-active-flight] details').open"), width >= 960);
         if (state === 'fresh') {
+          assert.match(await evaluate("document.querySelector('[data-live-counts=\"inflight\"]').textContent"), /Private slipgates-fleet work \(counts only\).*8 open.*1 draft.*3 stalled/s);
           for (const label of ['Merge conflict', 'CI red', 'Armed', 'CI running', 'In review', 'Draft', 'Held', 'Stalled', 'Landed work']) assert.ok(view.text.includes(label));
           assert.equal(await evaluate("(() => { const a = document.querySelector('.flight a[href$=\"/45\"]'); return getComputedStyle(a).webkitLineClamp === '2' && a.clientHeight <= 48; })()"), true);
           if (width === 390) {
@@ -199,8 +201,9 @@ test('designed roadmap renders on phone and desktop without outside requests', {
           const beforeResume = requests.filter(url => publicUrls.includes(url.split('?')[0])).length;
           fixtureMode = 'blocked';
           await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
-          await liveReady('stale', '[data-live-counts], [data-cost-generated-at]');
-          assert.equal(requests.filter(url => publicUrls.includes(url.split('?')[0])).length, beforeResume + 4, 'persisted resume rereads public data and three aggregate files');
+          await liveReady('stale', '[data-live-counts]:not([data-live-counts="inflight"]), [data-cost-generated-at]');
+          assert.equal(requests.filter(url => publicUrls.includes(url.split('?')[0])).length, beforeResume + 5, 'persisted resume rereads public data and four aggregate files');
+          assert.match(await evaluate("document.querySelector('[data-live-counts=\"inflight\"]').textContent"), /Private fleet work: counts unavailable/);
           assert.deepEqual(await evaluate(`({ people: [...document.querySelectorAll('.people .stat')].map(e => e.textContent),
             fleet: document.querySelector('[data-live-counts="fleet"] p')?.textContent,
             cost: document.querySelector('[aria-labelledby="h-cost"] .stat')?.firstChild.textContent,
