@@ -348,12 +348,12 @@ def collect(run, now=None, budget=60, previous=None, previous_at=None):
             load("closed_issues", lambda: pages("issues(first:100,after:CURSOR,states:CLOSED,orderBy:{field:UPDATED_AT,direction:DESC})"
                                               "{nodes{closedAt updatedAt}" + page_info + "}", ("issues",), start - timedelta(days=13)))
             updated = (source.get("merge_counts") or {}).get("pulls_updated")
-            needed = -(-updated // 50) if type(updated) is int else 0  # pages of 50; unknown (0) means try it
+            needed = -(-updated // 100) if type(updated) is int else 0  # pages of 100; unknown (0) means try it
             if needed > remaining - floor:  # it cannot finish: do not spend what it would burn on a read the page cannot show
                 source["unavailable"].append(f"Data unavailable: {repo} pulls: {updated} pull requests updated in 30 days need {needed} requests, "
                                              f"more than the {remaining - floor} left")
                 return
-            load("pulls", lambda: pages("pullRequests(first:50,after:CURSOR,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{"
+            load("pulls", lambda: pages("pullRequests(first:100,after:CURSOR,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{"
                                       "createdAt updatedAt mergedAt headRefOid author{login} comments(first:100){nodes{body authorAssociation}pageInfo{hasNextPage}}"
                                       "timelineItems(first:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt label{name}}}"
                                       "pageInfo{hasNextPage}}}" + page_info + "}", ("pullRequests",), start - timedelta(days=29)))

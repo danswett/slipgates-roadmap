@@ -196,6 +196,8 @@ class ThroughputTests(unittest.TestCase):
                 raise ValueError("search not available in this fixture")  # the old full-history path still works
             elif "pullRequests(first" in query:
                 self.assertIn("authorAssociation", query)
+                # 100 a page, not 50: the workflow token allows 1,000 requests an hour, so pages are the cost.
+                self.assertIn("pullRequests(first:100,", query)
                 data = {"pullRequests": {"nodes": fixture()["pulls"], "pageInfo": page}}
             elif "history(first:0)" in query:
                 data = {"ref": {"target": {"history": {"totalCount": 1234}}}}
@@ -530,20 +532,20 @@ class SearchWindowAndBudgetTests(unittest.TestCase):
         self.assertEqual(len(data["danswett/agent-bridge"]["pull_requests"]["merged_per_day"]), 30)
 
     def test_a_pull_request_read_that_cannot_finish_is_not_started_and_says_why(self):
-        run, calls, _ = self.search_run(counts={"u": 2168})  # 2,168 PRs updated in 30 days: 44 pages of 50
+        run, calls, _ = self.search_run(counts={"u": 4368})  # 4,368 PRs updated in 30 days: 44 pages of 100
         data = collect(run, NOW)
         self.assertFalse(any("timelineItems" in c[-1] for c in calls), "the heavy read must not start")
         self.assertLess(len(calls), 60)
         for repo in ("danswett/agent-bridge", "danswett/slipgates-fleet"):
             text = " | ".join(data[repo]["unavailable"])
-            self.assertIn("pulls: 2168 pull requests updated in 30 days need 44 requests", text, repo)
+            self.assertIn("pulls: 4368 pull requests updated in 30 days need 44 requests", text, repo)
             self.assertNotIn("request budget exhausted", text, repo)
             self.assertIn("builders, review receipts and ready latency", text, repo)
             self.assertIn("resolved_per_day", data[repo]["issues"], repo)
             self.assertEqual(len(data[repo]["merges"]["per_hour"]), 48, repo)
 
     def test_a_pull_request_read_that_fits_still_runs(self):
-        run, calls, _ = self.search_run(counts={"u": 100})
+        run, calls, _ = self.search_run(counts={"u": 1501})  # fits at 16 pages of 100, but not 31 pages of 50
         collect(run, NOW)
         self.assertTrue(any("timelineItems" in c[-1] for c in calls))
 
