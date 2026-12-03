@@ -28,6 +28,15 @@ test('public refresh validates before changing any tile and never uses fetch tim
   }
   assert.ok(logs.every(line => !line.includes('canary')));
 });
+test('retained aggregate ages advance from the last good source time even without a public header', () => {
+  const dateTime = '2026-12-03T03:00:00Z', time = { dateTime, textContent: '' };
+  const root = { querySelector: () => null, querySelectorAll: selector => selector === '[data-live-counts-age]' ? [time] : [] };
+  updateLiveAge(root, Date.parse(dateTime) + 65000);
+  assert.match(time.textContent, /^1 min ago .* PT\)$/);
+  updateLiveAge(root, Date.parse(dateTime) + 7200000);
+  assert.match(time.textContent, /^2 h ago .* PT\)$/);
+  assert.equal(time.dateTime, dateTime);
+});
 function page() {
   const changed = [], el = (name, extra = {}) => Object.assign({ name, dataset: {}, style: { setProperty() {} }, setAttribute() {},
     querySelector: () => el(), querySelectorAll: () => [], replaceWith() { changed.push(name); },
