@@ -6,6 +6,8 @@ and the Pages site shows a `Stale` badge on the Commits and Pull requests merged
 (else the file's own update time, else the fixed phrase `an earlier run`), so no other text reaches the page or the markdown. Commit paging is
 capped at 10 pages of 100 per repo (`COMMIT_PAGES`); past the cap the commit total still shows, the per-day series is left out and says why.
 Missing, private or incomplete sources omit fields with `Data unavailable`; they never become zeros.
+Malformed repository summaries are isolated: that repository reports a bounded `Data unavailable` reason,
+or retains checked previous values labelled Stale with their original time; other repositories and epics survive.
 Daily buckets use Pacific dates; 48 hourly buckets include this hour, with explicit DST offsets.
 PRs/builders/receipt families cover 30 calendar days. Receipts match each PR's exact head.
 Only receipts with authorAssociation OWNER, MEMBER or COLLABORATOR count; missing or other values do not.

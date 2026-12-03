@@ -354,6 +354,90 @@ class CheapReadsFirstAndLastGoodTests(unittest.TestCase):
         self.assertNotIn("stale_since", fresh["danswett/agent-bridge"]["commits"])
 
 
+class SummaryContainmentTests(unittest.TestCase):
+    repos = ("danswett/agent-bridge", "danswett/slipgates-fleet")
+
+    def test_nonpublic_second_repo_does_not_reorder_successful_first_repo(self):
+        inner, _ = CheapReadsFirstAndLastGoodTests.stub(None, endless=False)
+
+        def run(*args):
+            if 'name:"slipgates-fleet"' in args[-1]:
+                return json.dumps({"data": {"repository": {"isPrivate": True}}})
+            return inner(*args)
+
+        result = collect(run, NOW)
+        self.assertEqual(list(result), list(self.repos))
+        self.assertEqual(result[self.repos[0]]["commits"]["total"], 1234)
+        self.assertEqual(result[self.repos[1]],
+                         {"unavailable": [f"Data unavailable: {self.repos[1]} is not publicly readable"]})
+
+    def malformed_reader(self, bad_repo, field, nodes):
+        inner, calls = CheapReadsFirstAndLastGoodTests.stub(None, endless=False)
+
+        def run(*args):
+            data = json.loads(inner(*args))
+            if f'name:"{bad_repo.split("/")[1]}"' in args[-1]:
+                repo = data["data"]["repository"]
+                if field == "closed_issues" and "issues" in repo:
+                    repo["issues"]["nodes"] = nodes
+                elif field == "pulls" and "timelineItems" in args[-1]:
+                    repo["pullRequests"]["nodes"] = nodes
+                elif field == "commits" and "history(first:100" in args[-1]:
+                    repo["ref"]["target"]["history"]["nodes"] = nodes
+            return json.dumps(data)
+        return run, calls
+
+    def test_malformed_summary_preserves_other_repo_and_epics(self):
+        import repo_dashboard
+        run, baseline_calls = CheapReadsFirstAndLastGoodTests.stub(None, endless=False)
+        baseline = collect(run, NOW)
+        for bad_repo in self.repos:
+            for field, nodes, error in (("closed_issues", [{}], "KeyError"),
+                                       ("pulls", [None], "AttributeError"),
+                                       ("commits", [None], "TypeError"),
+                                       ("closed_issues", [{"closedAt": "0001-01-01T00:00:00Z"}], "OverflowError"),
+                                       ("closed_issues", [{"closedAt": "rejected-input" * 100}], "ValueError")):
+                with self.subTest(repo=bad_repo, field=field, error=error):
+                    run, calls = self.malformed_reader(bad_repo, field, nodes)
+                    result = collect(run, NOW)
+                    failed = result[bad_repo]
+                    self.assertEqual(set(failed), {"unavailable"})
+                    reason = f"Data unavailable: {bad_repo} summarize: malformed repository data ({error})"
+                    self.assertIn(reason, failed["unavailable"])
+                    self.assertTrue(all(len(note) <= 200 for note in failed["unavailable"]))
+                    self.assertNotIn("rejected-input", json.dumps(result))
+                    good_repo = next(repo for repo in self.repos if repo != bad_repo)
+                    self.assertEqual(result[good_repo], baseline[good_repo])
+                    self.assertEqual(len(calls), len(baseline_calls))
+                    epic = {"number": 750, "title": "Planned epic", "state": "OPEN",
+                            "labels": {"nodes": []}, "children": []}
+                    data, body = repo_dashboard.generate(
+                        {"epics": [epic], "priority_body": "", "stats": result}, NOW)
+                    self.assertEqual(data["epics"][0]["number"], 750)
+                    self.assertEqual(data["stats"], result)
+                    self.assertIn(reason, body)
+                    self.assertIn("1234", body)
+
+    def test_malformed_summary_keeps_checked_previous_values_stale_until_recovery(self):
+        run, _ = CheapReadsFirstAndLastGoodTests.stub(None, endless=False)
+        earlier = collect(run, NOW)
+        at = ago(1)
+        for bad_repo in self.repos:
+            with self.subTest(repo=bad_repo):
+                run, _ = self.malformed_reader(bad_repo, "commits", [None])
+                failed = collect(run, NOW, previous=earlier, previous_at=at)
+                for key in ("commits", "ci", "merges", "pull_requests"):
+                    self.assertEqual(failed[bad_repo][key], dict(earlier[bad_repo][key], stale_since=at))
+                again = collect(run, NOW, previous=failed, previous_at=ago(0))
+                self.assertEqual(again[bad_repo]["commits"]["stale_since"], at)
+                self.assertIn("summarize: malformed repository data (TypeError)", " | ".join(again[bad_repo]["unavailable"]))
+                run, _ = CheapReadsFirstAndLastGoodTests.stub(None, endless=False)
+                self.assertEqual(collect(run, NOW, previous=failed, previous_at=at), earlier)
+                bad_previous = {bad_repo: {"commits": {"total": float("nan")}}}
+                run, _ = self.malformed_reader(bad_repo, "commits", [None])
+                self.assertNotIn("commits", collect(run, NOW, previous=bad_previous, previous_at=at)[bad_repo])
+
+
 class SearchWindowAndBudgetTests(unittest.TestCase):
     """Roadmap #41 (review notes on #40): pin the search windows and fields, run the merge counts before the commit
     paging, and do not spend the budget on a PR read that cannot finish."""
