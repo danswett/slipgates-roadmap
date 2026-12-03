@@ -147,10 +147,10 @@ test('invalid, blocked and oversized first reads cannot trust baked markup or le
   assert.match(root.targets.people.innerHTML, />7<\/div>/, 'the 64 KB boundary is inclusive');
 });
 
-test('ten-second deadlines abort both first reads and leave unavailable rather than baked markup', async (t) => {
+test('ten-second deadlines abort all first reads and leave unavailable rather than baked markup', async (t) => {
   t.mock.method(console, 'error', () => {});
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const root = page(), signals = [], rejects = [];
+  const { root } = allTiles(), signals = [], rejects = [];
   const pending = refreshLiveCounts(root, (_url, { signal }) => {
     signals.push(signal);
     return new Promise((_resolve, reject) => {
@@ -160,43 +160,45 @@ test('ten-second deadlines abort both first reads and leave unavailable rather t
   });
   t.after(async () => { rejects.forEach(reject => reject(new Error('cleanup'))); await pending; });
   for (const target of Object.values(root.targets)) assert.doesNotMatch(target.innerHTML, /LAST_GOOD_VALUE/);
-  assert.equal(signals.length, 2);
+  assert.equal(signals.length, 3);
   t.mock.timers.tick(9999);
-  assert.ok(signals.every(signal => !signal.aborted), 'neither deadline fires before ten seconds');
+  assert.ok(signals.every(signal => !signal.aborted), 'no deadline fires before ten seconds');
   t.mock.timers.tick(1);
-  assert.ok(signals.every(signal => signal.aborted), 'both reads abort at ten seconds before awaiting completion');
+  assert.ok(signals.every(signal => signal.aborted), 'all reads abort at ten seconds before awaiting completion');
   await pending;
   for (const target of Object.values(root.targets)) assert.match(target.innerHTML, /unavailable/i);
 });
 
 test('a late error cannot overwrite newer ready counts or log an outage', async (t) => {
   const logs = []; t.mock.method(console, 'error', line => logs.push(line));
-  const root = page(), rejects = [];
+  const { root, merged, read } = allTiles(), rejects = [];
   const old = refreshLiveCounts(root, () => new Promise((_resolve, reject) => rejects.push(reject)));
   t.after(async () => { rejects.forEach(reject => reject(new Error('cleanup'))); await old; });
-  await refreshLiveCounts(root, request());
+  await refreshLiveCounts(root, read);
   const latest = Object.fromEntries(Object.entries(root.targets).map(([kind, target]) => [kind, target.innerHTML]));
+  const latestMerged = merged.innerHTML;
   rejects.forEach(reject => reject(new Error('late error')));
   await old;
   for (const [kind, target] of Object.entries(root.targets)) {
     assert.equal(target.innerHTML, latest[kind], `${kind}: a stale catch must preserve the newer HTML`);
     assert.equal(target.dataset.liveState, 'ready');
   }
+  assert.equal(merged.innerHTML, latestMerged, 'a stale fleet catch must preserve newer merged totals');
   assert.deepEqual(logs, []);
 });
 
-test('starting a newer refresh aborts both previous controllers before either read completes', async (t) => {
-  const root = page(), first = [], second = [], replies = [];
+test('starting a newer refresh immediately aborts all previous controllers before any read completes', async (t) => {
+  const { root, read } = allTiles(), first = [], second = [], replies = [];
   const deferred = signals => (url, { signal }) => new Promise((resolve, reject) => {
     signals.push(signal);
-    replies.push(() => resolve(request()(url)));
+    replies.push(() => resolve(read(url)));
     signal.addEventListener('abort', () => reject(new Error('superseded')), { once: true });
   });
   const old = refreshLiveCounts(root, deferred(first));
   const current = refreshLiveCounts(root, deferred(second));
   t.after(async () => { replies.forEach(reply => reply()); await Promise.all([old, current]); });
-  assert.equal(first.length, 2); assert.equal(second.length, 2);
-  assert.ok(first.every(signal => signal.aborted), 'both superseded reads must abort immediately');
+  assert.equal(first.length, 3); assert.equal(second.length, 3);
+  assert.ok(first.every(signal => signal.aborted), 'all superseded reads must abort immediately');
   assert.ok(second.every(signal => !signal.aborted), 'the new reads must remain active');
   replies.forEach(reply => reply());
   await Promise.all([old, current]);
@@ -205,9 +207,9 @@ test('starting a newer refresh aborts both previous controllers before either re
 
 test('non-ok responses with valid payloads are unavailable without reading their bodies', async (t) => {
   t.mock.method(console, 'error', () => {});
-  const root = page(), bodyReads = [];
+  const { root, merged, read } = allTiles(), bodyReads = [];
   await refreshLiveCounts(root, async url => {
-    const response = await request()(url);
+    const response = await read(url);
     return { ok: false, status: 500, get body() { bodyReads.push(url); return response.body; } };
   });
   assert.deepEqual(bodyReads, [], 'HTTP errors must be rejected before accessing a valid body');
@@ -215,6 +217,7 @@ test('non-ok responses with valid payloads are unavailable without reading their
     assert.match(target.innerHTML, /unavailable/i);
     assert.equal(target.dataset.liveState, 'unavailable');
   }
+  assert.match(merged.innerHTML, /class="stat num">100<\/div>/);
 });
 
 test('a late response from before page resume cannot replace the newer unavailable result', async (t) => {
