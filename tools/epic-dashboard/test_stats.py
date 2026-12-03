@@ -26,7 +26,7 @@ def fixture():
                                      "authorAssociation": "OWNER"}]},
         } for i, hours in enumerate([1, 3, 10])],
         "commits": {"total": 1234, "nodes": [{"committedDate": ago(1)}, {"committedDate": ago(48)}]},
-        "runs": [{"name": "CI", "head_branch": "main", "status": "completed",
+        "runs": [{"name": "CI", "head_branch": "main", "status": "completed", "conclusion": "success",
                   "run_started_at": ago(minutes / 60), "updated_at": ago(0)} for minutes in [10, 20, 90]],
     }
 
@@ -57,6 +57,47 @@ class ThroughputTests(unittest.TestCase):
         self.assertEqual(data["ci"]["median_minutes"], 20)
         self.assertEqual(data["builders"], {"alice": 2, "bob": 1})
         self.assertEqual(data["reviewers"], {"Claude": 3})
+
+    def test_ci_prefers_successful_runs_and_excludes_cancelled_runs(self):
+        source = fixture()
+        run = source["runs"][0]
+        source["runs"] += [dict(run, conclusion="cancelled", run_started_at=ago(1 / 60))] * 84
+        source["runs"] += [dict(run, conclusion="failure", run_started_at=ago(2 / 60))] * 7
+        self.assertEqual(summarize(source, NOW)["ci"], {"median_minutes": 20, "samples": 3})
+
+    def test_ci_falls_back_to_success_and_failure_with_fewer_than_three_successes(self):
+        for successes, expected in ((0, 40), (1, 30), (2, 25)):
+            with self.subTest(successes=successes):
+                source = fixture()
+                run = source["runs"][0]
+                source["runs"] = source["runs"][:successes] + [
+                    dict(run, conclusion="failure", run_started_at=ago(minutes / 60))
+                    for minutes in (30, 50)
+                ] + [dict(run, conclusion=conclusion, run_started_at=ago(1 / 60))
+                     for conclusion in ("cancelled", "timed_out", "skipped", "neutral", None)]
+                self.assertEqual(summarize(source, NOW)["ci"],
+                                 {"median_minutes": expected, "samples": successes + 2})
+
+    def test_ci_without_eligible_runs_is_missing_not_zero(self):
+        for conclusions in ([], ["cancelled", "timed_out", "skipped", "neutral", None]):
+            with self.subTest(conclusions=conclusions):
+                source = fixture()
+                run = source["runs"][0]
+                source["runs"] = [dict(run, conclusion=value) for value in conclusions]
+                data = summarize(source, NOW)
+                self.assertNotIn("ci", data)
+                self.assertIn("Data unavailable: completed main CI runs", data["unavailable"])
+
+    def test_ci_ineligible_successes_do_not_suppress_failure_fallback(self):
+        source = fixture()
+        run = source["runs"][0]
+        source["runs"] = [dict(run, conclusion="failure")] + [
+            dict(run, **changes) for changes in (
+                {"name": "Other"}, {"head_branch": "topic"}, {"status": "in_progress"},
+                {"run_started_at": None}, {"updated_at": ago(-1)}, {"updated_at": ago(1)},
+            )
+        ]
+        self.assertEqual(summarize(source, NOW)["ci"], {"median_minutes": 10, "samples": 1})
 
     def test_missing_sources_omit_fields_instead_of_zero(self):
         data = summarize({}, NOW)

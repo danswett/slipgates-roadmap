@@ -22,6 +22,8 @@ test('charts use the latest 24 hours and 14 days with labelled native table fall
   assert.match(html, /Today/);
   assert.match(html, /1<small>h<\/small> 15<small>min/);
   assert.match(html, /6.8<small>min/);
+  assert.match(html, /Main CI time \(median\)/);
+  assert.match(html, /Successful runs; includes failed runs when fewer than 3 succeed\. Cancelled runs excluded\./);
   assert.doesNotMatch(html, /NaN|Infinity|<script\b/);
 });
 
@@ -65,7 +67,7 @@ test('fresh chart data shows no Stale badge', () => {
 
 test('carried merges, pull requests and CI each label their own chart or metric', () => {
   for (const [key, where] of [['merges', /Merges per hour, last 24 h<\/h2>[^]*?class="stale-badge"/],
-    ['pull_requests', /Throughput<\/h2>[^]*?class="stale-badge"/], ['ci', /Main CI time<\/h3>[^]*?class="stale-badge"/]]) {
+    ['pull_requests', /Throughput<\/h2>[^]*?class="stale-badge"/], ['ci', /Main CI time \(median\)<\/h3>[^]*?class="stale-badge"/]]) {
     const stats = sample();
     stats[key] = { ...stats[key], stale_since: '2026-11-11T05:00:00+00:00' };
     const html = renderCharts(stats);

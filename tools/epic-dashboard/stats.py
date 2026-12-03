@@ -120,10 +120,15 @@ def summarize(source, now):
         else:
             missing("review receipts (incomplete comment history)")
     if "runs" in source:
+        runs = [r for r in source["runs"] if r["name"] == "CI" and r["head_branch"] == "main"
+                and r["status"] == "completed" and r.get("conclusion") in ("success", "failure")
+                and r.get("run_started_at")
+                and timestamp(r["run_started_at"]) <= timestamp(r["updated_at"]) <= now]
+        successful = [r for r in runs if r["conclusion"] == "success"]
+        if len(successful) >= 3:
+            runs = successful
         durations = [(timestamp(r["updated_at"]) - timestamp(r["run_started_at"])).total_seconds() / 60
-                     for r in source["runs"] if r["name"] == "CI" and r["head_branch"] == "main"
-                     and r["status"] == "completed" and r.get("run_started_at")
-                     and timestamp(r["run_started_at"]) <= timestamp(r["updated_at"]) <= now]
+                     for r in runs]
         if durations:
             result["ci"] = {"median_minutes": median(durations), "samples": len(durations)}
         else:

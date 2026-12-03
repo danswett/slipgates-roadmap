@@ -48,5 +48,6 @@ export function renderCharts(stats, generatedAt) {
   return `<div class="grid charts"><section class="card" aria-labelledby="h-mph"><h2 id="h-mph">Merges per hour, last 24 h</h2>${badge(stats?.merges)}${staleBadge(stats?.merges)}${hours ? hourly : unavailable('hourly merges')}</section>
 <section class="card" aria-labelledby="h-throughput"><h2 id="h-throughput">Throughput</h2>${badge(stats?.pull_requests)}${staleBadge(stats?.pull_requests)}${days ? daily : unavailable('daily merged PRs')}
 <div class="grid metrics"><div><h3>Median time to merge</h3>${metric(stats?.pull_requests?.median_hours_to_merge, true)}</div>
-<div><h3>Main CI time</h3>${badge(stats?.ci)}${metric(stats?.ci?.median_minutes, false)}${staleBadge(stats?.ci)}</div></div></section></div>`;
+<div><h3>Main CI time (median)</h3>${badge(stats?.ci)}${metric(stats?.ci?.median_minutes, false)}${staleBadge(stats?.ci)}
+<p class="sub">Successful runs; includes failed runs when fewer than 3 succeed. Cancelled runs excluded.</p></div></div></section></div>`;
 }
