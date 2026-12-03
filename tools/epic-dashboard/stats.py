@@ -368,5 +368,15 @@ def collect(run, now=None, budget=60, previous=None, previous_at=None):
     for index, long_reads in enumerate(later):
         floor = left - left * (index + 1) // len(later) if index < len(later) - 1 else 0
         long_reads()
-    return {repo: output[repo] if repo in output else keep_last_good(summarize(sources[repo], now), repo, sources[repo],
-                                                                      previous, previous_at) for repo in repos}
+    for repo in repos:
+        if repo in output:
+            continue
+        source = sources[repo]
+        try:
+            result = summarize(source, now)
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
+            source = {"unavailable": source["unavailable"] + [
+                f"Data unavailable: {repo} summarize: malformed repository data ({type(error).__name__})"]}
+            result = {"unavailable": source["unavailable"]}
+        output[repo] = keep_last_good(result, repo, source, previous, previous_at)
+    return {repo: output[repo] for repo in repos}

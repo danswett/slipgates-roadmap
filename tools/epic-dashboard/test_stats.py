@@ -357,6 +357,20 @@ class CheapReadsFirstAndLastGoodTests(unittest.TestCase):
 class SummaryContainmentTests(unittest.TestCase):
     repos = ("danswett/agent-bridge", "danswett/slipgates-fleet")
 
+    def test_nonpublic_second_repo_does_not_reorder_successful_first_repo(self):
+        inner, _ = CheapReadsFirstAndLastGoodTests.stub(None, endless=False)
+
+        def run(*args):
+            if 'name:"slipgates-fleet"' in args[-1]:
+                return json.dumps({"data": {"repository": {"isPrivate": True}}})
+            return inner(*args)
+
+        result = collect(run, NOW)
+        self.assertEqual(list(result), list(self.repos))
+        self.assertEqual(result[self.repos[0]]["commits"]["total"], 1234)
+        self.assertEqual(result[self.repos[1]],
+                         {"unavailable": [f"Data unavailable: {self.repos[1]} is not publicly readable"]})
+
     def malformed_reader(self, bad_repo, field, nodes):
         inner, calls = CheapReadsFirstAndLastGoodTests.stub(None, endless=False)
 
@@ -381,6 +395,7 @@ class SummaryContainmentTests(unittest.TestCase):
             for field, nodes, error in (("closed_issues", [{}], "KeyError"),
                                        ("pulls", [None], "AttributeError"),
                                        ("commits", [None], "TypeError"),
+                                       ("closed_issues", [{"closedAt": "0001-01-01T00:00:00Z"}], "OverflowError"),
                                        ("closed_issues", [{"closedAt": "rejected-input" * 100}], "ValueError")):
                 with self.subTest(repo=bad_repo, field=field, error=error):
                     run, calls = self.malformed_reader(bad_repo, field, nodes)
