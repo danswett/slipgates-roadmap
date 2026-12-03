@@ -1,5 +1,5 @@
 {
-  "priority_body": "| Horizon | Epic |\n| Now | [#750](url) |\n| Next | [#749](url) |",
+  "priority_body": "## Current order\n| Rank | Epic |\n| 1 | [#750](url) |\n| 2 | [#749](url) |",
   "epics": [
     {"number":749,"title":"Trust | safety","state":"CLOSED","labels":{"nodes":[]},"children":[
       {"number":209,"state":"OPEN","labels":{"nodes":[{"name":"status:blocked"}]},"closedByPullRequestsReferences":{"nodes":[{"number":300,"state":"OPEN","mergedAt":null}],"pageInfo":{"hasNextPage":false}}},

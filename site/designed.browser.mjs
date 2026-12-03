@@ -24,6 +24,9 @@ test('designed roadmap renders on phone and desktop without outside requests', {
       merges: { last_24_hours: 17, per_hour: Array.from({ length: 48 }, (_, i) => ({ at: new Date((Math.floor(Date.now() / 3600000) - 47 + i) * 3600000).toISOString(), count: i % 8 })) },
       pull_requests: { merged_per_day: Array.from({ length: 30 }, (_, i) => ({ at: new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10), count: i })), median_hours_to_merge: 1.25 },
       ci: { median_minutes: 6.8 } } } };
+  value.epics.forEach((epic, i) => Object.assign(epic, { closed_24h: i === 0 ? 1 : 0, closed_7d: i === 0 ? 2 : 0,
+    last_moved_at: i === 2 ? null : value.updatedAt, stalled: i === 1, empty: i === 2, unprioritised_open: i === 1 ? 2 : 0 }));
+  value.order = { source: '#696 block', editedAt: new Date(Date.now() - 8 * 86400000).toISOString() };
   fixtureAt = value.updatedAt;
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
@@ -111,7 +114,8 @@ test('designed roadmap renders on phone and desktop without outside requests', {
           assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth && getComputedStyle(document.querySelector('.blk summary')).color !== getComputedStyle(document.body).backgroundColor"), true);
         }
         await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
-        assert.equal(view.epics[2].bar, undefined); assert.equal(view.epics[2].chip, undefined);
+        assert.equal(view.epics[2].bar, undefined); assert.equal(view.epics[2].chip, 'No children');
+        for (const chip of ['Moving', 'Stalled', 'No children', '2 unprioritised', 'Order needs updating']) assert.ok(view.text.includes(chip));
         assert.equal(style.columns, width < 900 ? 2 : 4); assert.match(view.text, /No slices planned/);
         assert.match(view.text, /Merges per hour, last 24 h/); assert.match(view.text, /Throughput/);
         const charts = await evaluate(`({ spark: document.querySelectorAll('.spark .dot').length, bars: document.querySelectorAll('.bars i').length, tables: document.querySelectorAll('.charts details').length, notes: document.querySelector('.charts').textContent.match(/Data unavailable/g)?.length ?? 0 })`);
@@ -251,6 +255,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
               epics: 3, blockers: 1, need: true, bar: '4 of 6 slices done', stamp: 'stamp Updated', unavailable: false, overflow: false }, `${width}: a valid newer snapshot rebuilds a page deployed without tiles`);
         }
       }
+      await evaluate('document.fonts.ready.then(() => true)');
       if (process.env.ROADMAP_SCREENSHOTS) { mkdirSync(process.env.ROADMAP_SCREENSHOTS, { recursive: true }); writeFileSync(join(process.env.ROADMAP_SCREENSHOTS, `${width}-${state}.png`), Buffer.from((await send('Page.captureScreenshot', { captureBeyondViewport: true })).data, 'base64')); }
     }
     assert.ok(requests.some(url => url.endsWith('.woff2'))); assert.ok(publicUrls.every(url => requests.some(request => request.split('?')[0] === url)));

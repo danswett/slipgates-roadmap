@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from stats import collect
@@ -13,7 +13,7 @@ from followups import is_followup
 
 R = "danswett/agent-bridge"
 PACIFIC = ZoneInfo("America/Los_Angeles")
-FIELDS = ("number title state body repository{nameWithOwner} labels(first:100){pageInfo{hasNextPage} nodes{name}} "
+FIELDS = ("number title state body createdAt closedAt updatedAt repository{nameWithOwner} labels(first:100){pageInfo{hasNextPage} nodes{name}} "
           "blockedBy(first:100){pageInfo{hasNextPage} nodes{number title state repository{nameWithOwner}}}")
 PAGE = "pageInfo{hasNextPage endCursor} nodes"
 ROOT = 'repository(owner:"danswett",name:"agent-bridge")'
@@ -149,7 +149,8 @@ def read(previous=None, previous_at=None):
                 f'query($endCursor:String){{{ROOT}{{issue(number:{epic["number"]}){{'
                 f'subIssues(first:100,after:$endCursor){{{PAGE}{CHILD}}}}}}}}}',
                 ("repository", "issue", "subIssues"))
-    priority = json.loads(run("gh", "api", f"repos/{R}/issues/696"))["body"]
+    priority = json.loads(run("gh", "api", "graphql", "-f",
+                              f"query={{{ROOT}{{issue(number:696){{body lastEditedAt}}}}}}"))["data"]["repository"]["issue"]
     epics = public_epics(epics)
     issues = [issue for epic in epics for issue in [epic, *epic["children"]]]
     titles = {str(issue["number"]): issue["title"] for issue in issues
@@ -164,15 +165,66 @@ def read(previous=None, previous_at=None):
                     titles[str(number)] = blocker["title"]
                     state = blocker.get("state")
                     states[str(number)] = state.upper() if isinstance(state, str) else state
-    return {"epics": epics, "priority_body": priority, "blocker_titles": titles,
+    return {"epics": epics, "priority_body": priority["body"], "order_edited_at": priority["lastEditedAt"], "blocker_titles": titles,
             "blocker_states": states, "stats": collect(run, previous=previous, previous_at=previous_at)}
+
+
+def epic_order(body, epics, edited_at=None, now=None):
+    body, now = body or "", now or datetime.now(PACIFIC)
+    public = {epic["number"] for epic in epics if epic.get("state") == "OPEN"}
+    confirmed = []
+    for line in body.splitlines():
+        match = re.fullmatch(r"Order confirmed (\d{4}-\d\d-\d\d) by .+", line.strip(" *_>\r"), re.I)
+        if match:
+            try:
+                date = datetime.strptime(match[1], "%Y-%m-%d").date()
+                if date <= now.astimezone(PACIFIC).date() + timedelta(days=1):
+                    confirmed.append(date.isoformat())
+            except ValueError:
+                continue
+    block = re.search(r"<!-- roadmap-order -->(.*?)<!-- /roadmap-order -->", body, re.S)
+    section = re.search(r"(?im)^## Current order\s*$([\s\S]*?)(?=^## |\Z)", body)
+    table = re.search(r"(?im)^[ \t]*\|[ \t]*Rank[ \t]*\|[ \t]*Epic[ \t]*\|?[^\n]*\n((?:[ \t]*\|[^\n]*(?:\n|$))*)",
+                      section[1] if section else "")
+    ranked, ignored = [], []
+    for line in (block[1] if block else table[1] if table else "").splitlines():
+        if not block:
+            columns = line.strip().split("|")
+            if not line.lstrip().startswith("|") or len(columns) < 3:
+                continue
+            line = columns[2]
+        found = [int(n) for n in re.findall(r"#(\d+)", line)[:1]]
+        ignored.extend(n for n in found if n not in public and n not in ignored)
+        candidates = [n for n in found if n in public]
+        for number in candidates:
+            if number not in ranked:
+                ranked.append(number)
+    return dict(source="#696 block" if block else "#696 table", editedAt=edited_at, confirmedOn=max(confirmed, default=None),
+                ranked=ranked, ignored=ignored)
+
+
+def movement(epic, children, prs, now):
+    def at(value):
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    now = now.astimezone(timezone.utc)
+    closed = [at(c["closedAt"]) for c in children if c["state"] == "CLOSED" and c.get("closedAt")]
+    moved = closed + [at(p["mergedAt"]) for p in prs if p.get("mergedAt")]
+    last = max((t for t in moved if t <= now), default=None)
+    origin = last or (at(epic["createdAt"]) if epic.get("createdAt") else None)
+    return dict(closed_24h=sum(0 <= (now - t).total_seconds() < 86400 for t in closed),
+                closed_7d=sum(0 <= (now - t).total_seconds() < 604800 for t in closed),
+                last_moved_at=last.isoformat() if last else None,
+                stalled=any(c["state"] == "OPEN" for c in children) and origin is not None
+                and (now - origin).total_seconds() >= 259200,
+                empty=not children, unprioritised_open=sum(c["state"] == "OPEN" and not any(
+                    re.fullmatch(r"priority:P[0-3]", label["name"]) for label in c["labels"]["nodes"]) for c in children))
 
 
 def generate(snapshot, now=None):
     epics = public_epics(snapshot["epics"])
     now = now or datetime.now(PACIFIC)
-    order = list(dict.fromkeys(int(n) for row in snapshot["priority_body"].splitlines()
-                              if row.startswith("|") for n in re.findall(r"#(\d+)", row.split("|")[2])[:1]))
+    ordering = epic_order(snapshot["priority_body"], epics, snapshot.get("order_edited_at"), now)
+    order = ordering["ranked"]
     def labels(issue):
         if issue["labels"].get("pageInfo", {}).get("hasNextPage"):
             raise ValueError("Incomplete issue labels")
@@ -215,8 +267,9 @@ def generate(snapshot, now=None):
                          open_prs=sum(pr["state"] == "OPEN" for pr in prs.values()),
                          merged_last_24h=sum(buckets), merges_per_hour=buckets,
                          blockers=[c["number"] for c in blocked_children], blocked=bool(details),
-                         blockerDetails=details, blockedChildren=blocked_children))
-    data = {"epics": rows, "needsBlocker": needs_blocker}
+                         blockerDetails=details, blockedChildren=blocked_children,
+                         **movement(epic, children, prs.values(), now)))
+    data = {"epics": rows, "needsBlocker": needs_blocker, "order": ordering}
     body = ["# Slipgates: epic dashboard", "",
             f"_Updated {now.astimezone(PACIFIC):%Y-%m-%d %H:%M} PT, generated from epic labels, sub-issues and #696._",
             "", "| Epic | Closed/total | Open PRs | Merged (24 h) | Blockers |", "|---|---|---|---|---|"]

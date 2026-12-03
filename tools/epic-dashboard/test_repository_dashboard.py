@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import repo_dashboard as repo
 
+ORDER = {"data": {"repository": {"issue": {"body": "", "lastEditedAt": "2026-12-03T19:00:00Z"}}}}
+
 
 class RepositoryDashboardTests(unittest.TestCase):
     def setUp(self):
@@ -91,6 +93,8 @@ class RepositoryDashboardTests(unittest.TestCase):
                 return json.dumps({"body": ""})
             query = args[-1].removeprefix("query=")
             queries.append(query)
+            if "lastEditedAt" in query:
+                return json.dumps(ORDER)
             if 'labels:["epic"]' in query:
                 return json.dumps([{"data": {"repository": {"issues": {"nodes": [epic(n) for n in range(1, 8)]}}}}])
             aliases = re.findall(r"e(\d+):issue\(number:", query)
@@ -355,7 +359,7 @@ class BlockerTests(unittest.TestCase):
         epic = {k: v for k, v in self.epic.items() if k != "children"}
         with patch.object(repo, "nodes", side_effect=[[epic]]) as nodes, \
              patch.object(repo, "batched_children", return_value={epic["number"]: [self.child]}), \
-             patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
+             patch.object(repo, "run", side_effect=[json.dumps(ORDER),
                                                     json.dumps({"title": "Roster", "state": "closed"})]) as run, \
              patch.object(repo, "collect", return_value={}) as collect:
             data = repo.read(previous={"r": {}}, previous_at="2026-12-02T00:00:00Z")
@@ -363,7 +367,7 @@ class BlockerTests(unittest.TestCase):
         queries = " ".join(call.args[0] for call in nodes.call_args_list)
         self.assertIn("body", queries)
         self.assertIn("nodes{number title state repository", queries)
-        self.assertEqual(["repos/danswett/agent-bridge/issues/696", "repos/danswett/agent-bridge/issues/55"],
+        self.assertEqual(["graphql", "repos/danswett/agent-bridge/issues/55"],
                          [call.args[2] for call in run.call_args_list])
         self.assertEqual("Roster", data["blocker_titles"]["55"])
         self.assertEqual("CLOSED", data["blocker_states"]["55"])
@@ -380,7 +384,7 @@ class BlockerTests(unittest.TestCase):
             with self.subTest(state=state), \
                  patch.object(repo, "nodes", return_value=[dict(self.epic)]), \
                  patch.object(repo, "batched_children", return_value={self.epic["number"]: [dict(self.child)]}), \
-                 patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
+                 patch.object(repo, "run", side_effect=[json.dumps(ORDER),
                      json.dumps({"title": "Roster", "state": state})]), \
                  patch.object(repo, "collect", return_value={}):
                 with self.assertRaisesRegex(ValueError, "Unknown blocker state"):
@@ -395,7 +399,7 @@ class BlockerTests(unittest.TestCase):
         epic = {k: v for k, v in self.epic.items() if k != "children"}
         with patch.object(repo, "nodes", return_value=[epic]), \
              patch.object(repo, "batched_children", return_value={epic["number"]: [self.child, other]}), \
-             patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
+             patch.object(repo, "run", side_effect=[json.dumps(ORDER),
                                                     json.dumps({"title": "Roster", "state": "open"})]) as run, \
              patch.object(repo, "collect", return_value={}):
             data = repo.read()
@@ -403,3 +407,51 @@ class BlockerTests(unittest.TestCase):
         self.assertEqual({"750": "OPEN", "209": "CLOSED", "210": "OPEN", "55": "OPEN"},
                          data["blocker_states"])
         self.assertEqual([55], [b["number"] for b in repo.generate(data)[0]["epics"][0]["blockerDetails"]])
+
+
+class OrderMovementTests(unittest.TestCase):
+    def test_order_block_overrides_table_and_ignores_non_epics(self):
+        epics = [{"number": n, "state": "OPEN"} for n in (750, 749)]
+        body = "| 1 | #749 |\n<!-- roadmap-order -->\n1. #1927 #750\n2. #750\n| 3 | #749 |\n<!-- /roadmap-order -->"
+        self.assertEqual(dict(source="#696 block", editedAt="2026-12-03T19:00:00Z", confirmedOn=None,
+                              ranked=[750, 749], ignored=[1927]),
+                         repo.epic_order(body, epics, "2026-12-03T19:00:00Z"))
+
+    def test_only_first_current_table_and_first_reference_in_epic_cell(self):
+        body = ("## Earlier orders\n| Rank | Epic |\n| 1 | #749 |\n## Current order\n"
+                "prose | ignored | #749 | #998\n| Rank | Epic |\n|---|---|\n"
+                "| 1 | #1927 #749 | #999 |\n| 2 | #750\n| 3 | #748 |\n\n| Rank | Epic |\n| 4 | #749 |")
+        result = repo.epic_order(body, [{"number": n, "state": "OPEN"} for n in (749, 750)] +
+                                [{"number": 748, "state": "CLOSED"}])
+        self.assertEqual([750], result["ranked"])
+        self.assertEqual([1927, 748], result["ignored"])
+        self.assertEqual("#696 table", result["source"])
+
+    def test_latest_valid_confirmation_never_publishes_by_text(self):
+        body = "\n".join(["**Order confirmed 2026-12-01 by PRIVATE**",
+                          "> _order confirmed 2026-12-04 by PRIVATE_",
+                          "Order confirmed 2026-12-05 by PRIVATE", "Order confirmed 2026-02-30 by PRIVATE"])
+        result = repo.epic_order(body, [], now=datetime.fromisoformat("2026-12-04T07:59:00+00:00"))
+        self.assertEqual("2026-12-04", result["confirmedOn"])
+        self.assertNotIn("PRIVATE", json.dumps(result))
+
+    def test_movement_boundaries_empty_and_unprioritised(self):
+        now = datetime.fromisoformat("2026-12-03T19:00:00+00:00")
+        epic = {"createdAt": "2026-11-01T00:00:00Z"}
+        children = [dict(state="OPEN", labels={"nodes": [{"name": "priority:P1"}]}),
+                    dict(state="OPEN", labels={"nodes": [{"name": "P0"}]}),
+                    dict(state="CLOSED", closedAt="2026-12-03T18:00:00Z", labels={"nodes": []})]
+        result = repo.movement(epic, children, [], now)
+        self.assertEqual((1, 1, 1, False, False), tuple(result[k] for k in
+                         ("closed_24h", "closed_7d", "unprioritised_open", "stalled", "empty")))
+        for at, stalled in [("2026-11-30T19:00:00Z", True), ("2026-11-30T19:00:01Z", False)]:
+            children[-1]["closedAt"] = at
+            self.assertEqual(stalled, repo.movement(epic, children, [], now)["stalled"])
+            self.assertFalse(repo.movement(epic, children, [{"mergedAt": "2026-12-03T18:00:00Z"}], now)["stalled"])
+        self.assertTrue(repo.movement(epic, [], [], now)["empty"])
+        self.assertTrue(repo.movement(epic, children[:2], [], now)["stalled"])
+
+    def test_order_edit_timestamp_reaches_json(self):
+        fixture = json.loads(Path(__file__).with_name("repository_fixture.json").read_text())
+        fixture["order_edited_at"] = "2026-12-03T19:00:00Z"
+        self.assertEqual(fixture["order_edited_at"], repo.generate(fixture)[0]["order"]["editedAt"])

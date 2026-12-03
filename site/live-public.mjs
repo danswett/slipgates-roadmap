@@ -1,4 +1,4 @@
-import { validEpicDetails, renderEpics, renderBlockers, renderNeedsBlocker } from './epics.mjs';
+import { validEpicDetails, renderEpics, renderBlockers, renderNeedsBlocker, renderOrder } from './epics.mjs';
 import { renderCharts } from './charts.mjs';
 import { renderMergedCounts } from './fleet-counts.mjs';
 import { inputBadge, isFresh } from './freshness.mjs';
@@ -54,7 +54,7 @@ const skeleton = () => `<section class="hero">${heroIntro}
 <div class="hero-bar">${heroBar}</div></section>
 <div class="grid tiles" aria-label="Totals">${['Commits', 'Pull requests merged', 'Issues resolved', 'Follow-up debt'].map(title => `<div class="card"><h2>${title}</h2></div>`).join('\n')}
 <div class="card"><h2>People at work</h2><div data-live-counts="people">${renderPeopleCounts()}</div></div></div><div class="grid">${renderCostTile()}</div><div class="grid charts"></div>
-<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}<ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
+<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}${renderOrder()}<ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
 export function validRoadmap(value, now = Date.now()) {
   return value && !Object.hasOwn(value, 'error') && !Object.hasOwn(value, 'unavailable') && typeof value.updatedAt === 'string' &&
     Number.isFinite(Date.parse(value.updatedAt)) && Date.parse(value.updatedAt) <= now + 60000 &&
@@ -119,6 +119,8 @@ export function applyRoadmap(root, value, fleet) {
   // An empty time marks a missing input; it stays Stale.
   for (const badge of charts.querySelectorAll('[data-input-generated-at]')) if (badge.dataset.inputGeneratedAt) badge.dataset.inputGeneratedAt = at;
   const list = root.querySelector('.epics'); keep(list, renderEpics(epics, escape), true);
+  const order = root.querySelector('[data-roadmap-order]');
+  if (order) keep(order, renderOrder(value.order));
   for (const badge of list.parentElement.querySelectorAll('[data-input-generated-at]')) badge.dataset.inputGeneratedAt = at;
   const blockers = keep(root.querySelector('[aria-labelledby="h-bl"]'), renderBlockers(epics, escape));
   const needs = root.querySelector('[aria-labelledby="h-need"]'), html = renderNeedsBlocker(epics, escape);

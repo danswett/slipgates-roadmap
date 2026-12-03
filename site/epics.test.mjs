@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { validMovement, renderEpics, renderOrder } from './epics.mjs';
 
 const epic = (number, fields = {}) => ({ number, title: `Epic ${number}`, state: 'OPEN',
   closed: 7, open: 3, priority_order: number, open_prs: 2, merged_last_24h: 4, blockers: [], ...fields });
@@ -152,4 +153,25 @@ test('invalid epic detail data is visibly unavailable, never invented as zero', 
     assert.match(stderr, /Data unavailable/);
     assert.doesNotMatch(html, /<li class="[^"]*\bepic\b/);
   }
+});
+
+test('movement chips, missing fields and rank stay local to each epic', () => {
+  const movement = { closed_24h: 2, closed_7d: 4, last_moved_at: '2026-12-03T18:00:00Z', stalled: false, empty: false, unprioritised_open: 3 };
+  const html = renderEpics([epic(1, movement), epic(2, { ...movement, closed_24h: 0, stalled: true }),
+    epic(3, { ...movement, closed_24h: 0, empty: true }), epic(4)], s => s, Date.parse('2026-12-03T19:00:00Z'));
+  for (const text of ['Moving', 'Stalled', 'No children', '3 unprioritised', '+2 closed today', '+4 this week', ' PT)', 'Movement unavailable', 'Rank 4'])
+    assert.ok(html.includes(text), text);
+  for (const bad of [{ closed_24h: '2' }, { closed_7d: -1 }, { stalled: 1 }, { empty: null }, { unprioritised_open: false }, { last_moved_at: '<bad>' }]) {
+    assert.equal(validMovement({ ...movement, ...bad }), false);
+    assert.match(renderEpics([epic(1, { ...movement, ...bad })], s => s), /Movement unavailable/);
+  }
+});
+test('order header links its source and warns at exactly seven days', () => {
+  const order = { source: '#696 block', editedAt: '2026-12-03T18:00:00Z', confirmedOn: '2026-11-26' }, now = Date.parse('2026-12-03T19:00:00Z');
+  assert.match(renderOrder(order, now), /href="https:\/\/github.com\/danswett\/agent-bridge\/issues\/696"/);
+  assert.match(renderOrder(order, now), /confirmed Nov 26, 2026 \(7 days ago\).*Order needs updating/);
+  assert.doesNotMatch(renderOrder(order, now - 86400000), /Order needs updating/);
+  assert.match(renderOrder({ ...order, editedAt: '<script>' }), /edit time unavailable/);
+  for (const confirmedOn of [null, 123, '2026-02-30', '2026-12-05']) assert.match(
+    renderOrder({ ...order, confirmedOn }, now), /not confirmed; last edited.*Order needs updating/);
 });
