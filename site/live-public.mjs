@@ -20,10 +20,11 @@ export function digest(html) {
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
-export const stamped = html => html.replace(/^(<[a-z][^>]*)>/, (tag, open) => `${open} data-sum="${digest(html)}">`);
+// sumHtml: the markup the sum covers when the stamped markup also carries time-dependent badges.
+export const stamped = (html, sumHtml = html) => html.replace(/^(<[a-z][^>]*)>/, (tag, open) => `${open} data-sum="${digest(sumHtml)}">`);
 // Replaces a subtree only when its markup changed, keeping open disclosures and keyboard focus by position.
-function keep(el, html, inner = false) {
-  const sum = digest(html);
+function keep(el, html, inner = false, sumHtml = html) {
+  const sum = digest(sumHtml);
   if (el.dataset.sum === sum) return el;
   const doc = el.ownerDocument, open = [...el.querySelectorAll('details')].map(d => d.open);
   const focused = [...el.querySelectorAll('summary, a')].indexOf(doc.activeElement);
@@ -40,7 +41,7 @@ const skeleton = () => `<section class="hero">${heroIntro}
 <div class="hero-bar"><div class="row"><span class="big num"></span><span class="lbl"></span></div><div class="bar" role="progressbar" aria-label="All epics" aria-valuemin="0"><i></i></div></div></section>
 <div class="grid tiles" aria-label="Totals">${['Commits', 'Pull requests merged', 'Issues resolved'].map(title => `<div class="card"><h2>${title}</h2></div>`).join('\n')}
 <div class="card"><h2>People at work</h2><div data-live-counts="people">${renderPeopleCounts()}</div></div></div><div class="grid">${renderCostTile()}</div><div class="grid charts"></div>
-<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2><ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
+<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}<ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
 export function validRoadmap(value, now = Date.now()) {
   return value && !Object.hasOwn(value, 'error') && !Object.hasOwn(value, 'unavailable') && typeof value.updatedAt === 'string' &&
     Number.isFinite(Date.parse(value.updatedAt)) && Date.parse(value.updatedAt) <= now + 60000 &&
@@ -94,7 +95,9 @@ export function applyRoadmap(root, value, fleet) {
   const issueBar = whole(issues?.resolved) && whole(issues?.total) && issues.total >= issues.resolved
     ? `<div class="bar sm" role="progressbar" aria-label="Issues resolved" aria-valuemin="0" aria-valuemax="${issues.total}" aria-valuenow="${issues.resolved}" aria-valuetext="${issues.resolved} of ${issues.total} resolved"><i style="--p:${issues.total ? Math.round(issues.resolved / issues.total * 100) : 0}%"></i></div>` : '';
   tile(2, `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div>${issueBar}`, at);
-  keep(root.querySelector('.charts'), renderCharts(stats));
+  // The sum covers the charts without their source-time badges, so a newer snapshot with the same numbers keeps the subtree.
+  const charts = keep(root.querySelector('.charts'), renderCharts(stats, at), false, renderCharts(stats));
+  for (const badge of charts.querySelectorAll('[data-input-generated-at]')) badge.dataset.inputGeneratedAt = at;
   const list = root.querySelector('.epics'); keep(list, renderEpics(epics, escape), true);
   for (const badge of list.parentElement.querySelectorAll('[data-input-generated-at]')) badge.dataset.inputGeneratedAt = at;
   const blockers = keep(root.querySelector('[aria-labelledby="h-bl"]'), renderBlockers(epics, escape));

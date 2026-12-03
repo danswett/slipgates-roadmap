@@ -146,9 +146,9 @@ test('designed roadmap renders on phone and desktop without outside requests', {
           }
           const badge = () => evaluate("(() => { const root = document.querySelector('[data-live-counts=\"people\"]'), badge = root.querySelector('[data-people-stale]'); return { hidden: badge?.hidden, text: badge?.textContent, display: badge && getComputedStyle(badge).display, at: root.querySelector('[data-people-generated-at]')?.dateTime }; })()");
           assert.equal((await badge()).hidden, true, 'fresh counts have no stale badge');
-          await evaluate(`Date.now = () => ${producerAt + 900000}; dispatchEvent(new Event('pageshow'))`);
-          assert.equal((await badge()).hidden, true, 'exactly fifteen minutes is fresh');
-          await evaluate(`Date.now = () => ${producerAt + 900001}; new Promise((resolve, reject) => { let tries = 0; const check = () => !document.querySelector('[data-live-counts="people"] [data-people-stale]').hidden ? resolve() : ++tries > 50 ? reject(new Error('Badge did not age')) : setTimeout(check, 100); check(); })`);
+          await evaluate(`Date.now = () => ${producerAt + 2700000}; dispatchEvent(new Event('pageshow'))`);
+          assert.equal((await badge()).hidden, true, 'exactly forty-five minutes is fresh');
+          await evaluate(`Date.now = () => ${producerAt + 2700001}; new Promise((resolve, reject) => { let tries = 0; const check = () => !document.querySelector('[data-live-counts="people"] [data-people-stale]').hidden ? resolve() : ++tries > 50 ? reject(new Error('Badge did not age')) : setTimeout(check, 100); check(); })`);
           assert.deepEqual(await badge(), { hidden: false, text: 'Stale', display: 'inline-block', at: value.updatedAt },
             'an open page ages without a deployment or reload');
           await evaluate(`Date.now = () => ${producerAt}; document.dispatchEvent(new Event('visibilitychange'))`);
