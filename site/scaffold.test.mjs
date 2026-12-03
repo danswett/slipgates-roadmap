@@ -37,8 +37,10 @@ test('data failure cannot skip the token-free build or main-only serialized depl
 test('five-minute and manual refresh include a separate scoped keepalive', () => {
   assert.match(workflow(), /cron: '3,18,33,48 \* \* \* \*'/);
   assert.match(workflow(), /workflow_dispatch:/);
-  assert.match(job('keepalive'), /actions: write/);
+  assert.match(job('keepalive'), /permissions:\n\s+actions: write\n\s+steps:/);
   assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/pages.yml\/enable/);
+  assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/freshness\.yml\/enable/);
+  assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/live-data\.yml\/enable/);
   assert.doesNotMatch(job('build') + job('data'), /actions: write|\/enable/);
 });
 

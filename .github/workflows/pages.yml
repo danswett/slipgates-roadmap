@@ -124,3 +124,4 @@ jobs:
         run: |
           gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/enable"
           gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/freshness.yml/enable"
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/live-data.yml/enable"
