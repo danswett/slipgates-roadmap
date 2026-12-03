@@ -6,7 +6,8 @@ import { renderEpics, renderNeedsBlocker, renderBlockers, validEpicDetails, rend
 import { renderCharts } from './charts.mjs';
 import { staleBadge } from './stale.mjs';
 import { renderPeopleCounts } from './people-at-work.mjs';
-import { readPeopleCounts, readFleetCounts, readCostFile } from './counts-files.mjs';
+import { readPeopleCounts, readFleetCounts, readCostFile, readFleetInflight } from './counts-files.mjs';
+import { renderFleetInflight } from './fleet-inflight.mjs';
 import { renderCostTile } from './cost.mjs';
 import { digest, stamped, heroIntro, clock } from './live-public.mjs';
 import { MAX_AGE, inputBadge, inputTimes } from './freshness.mjs';
@@ -15,7 +16,7 @@ import { renderNeedsYou, renderInFlight, renderLanded } from './active-work.mjs'
 
 // --require-data (the Pages build): refuse to publish the unavailable page, so the last good page stays live.
 const args = process.argv.slice(2), requireData = args.includes('--require-data');
-const [data = 'data/roadmap.json', out = '_site', fleet = 'data/fleet-counts.json', people = 'data/people-at-work.json', cost = 'data/cost.json'] = args.filter((arg) => arg !== '--require-data');
+const [data = 'data/roadmap.json', out = '_site', fleet = 'data/fleet-counts.json', people = 'data/people-at-work.json', cost = 'data/cost.json', inflight = 'data/fleet-inflight.json'] = args.filter((arg) => arg !== '--require-data');
 let value, reason = '';
 try {
   value = JSON.parse(readFileSync(data, 'utf8'));
@@ -50,6 +51,7 @@ const count = (n) => {
 const stats = value?.stats?.['danswett/agent-bridge'], issues = stats?.issues?.counts;
 const fleetCounts = readFleetCounts(fleet);
 const peopleCounts = readPeopleCounts(people), costCounts = readCostFile(cost);
+const inflightCounts = readFleetInflight(inflight);
 const inputs = inputTimes(reason ? null : value, fleetCounts, peopleCounts, costCounts);
 const glyph = (body) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const warn = glyph('<path d="M10 3l7.5 13h-15zM10 8.5v3.5M10 14.5v.01"/>');
@@ -80,13 +82,13 @@ mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'freshness.json'), JSON.stringify({ schema: 1, inputs }));
 for (const asset of ['tokens.css', 'style.css', 'blockers.css', 'fonts', 'freshness.mjs', 'people-freshness.mjs', 'live-counts.mjs', 'people-at-work.mjs', 'fleet-counts.mjs']) cpSync(fileURLToPath(new URL(asset, import.meta.url)), join(out, asset), { recursive: true });
 writeFileSync(join(out, 'CNAME'), 'roadmap.slipgates.com\n');
-for (const asset of ['live-public.mjs', 'epics.mjs', 'charts.mjs', 'cost.mjs', 'stale.mjs', 'followups.mjs', 'active-work.mjs'])
+for (const asset of ['live-public.mjs', 'epics.mjs', 'charts.mjs', 'cost.mjs', 'stale.mjs', 'followups.mjs', 'active-work.mjs', 'fleet-inflight.mjs'])
   cpSync(fileURLToPath(new URL(asset, import.meta.url)), join(out, asset));
 writeFileSync(join(out, 'index.html'), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/ https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Slipgates roadmap</title><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="blockers.css">
 </head><body><div class="wrap"><header class="top"><a class="lockup" href="./">${mark}<span>Slipgates</span><span class="sep" aria-hidden="true">/</span><span>Roadmap</span></a>${stamp}</header><main>
-${content}<div data-live-counts="fleet">${renderFleetCounts(fleetCounts)}</div>
+${content}<div data-live-counts="fleet">${renderFleetCounts(fleetCounts)}</div><div class="grid" data-live-counts="inflight" data-inflight-generated-at="${escape(inflightCounts?.generatedAt ?? '')}">${renderFleetInflight(inflightCounts)}</div>
 </main><footer><span>Public data from github.com/danswett/agent-bridge; private slipgates-fleet epics are not included.</span><span>No cookies or trackers. Counts read from public GitHub.</span></footer></div><script type="module" src="live-counts.mjs"></script></body></html>
 `);
