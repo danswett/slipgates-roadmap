@@ -1,0 +1,28 @@
+name: Roadmap freshness
+on:
+  schedule:
+    - cron: '11,26,41,56 * * * *'
+  workflow_dispatch:
+  workflow_call:
+permissions: {}
+concurrency:
+  group: roadmap-freshness
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check published inputs and reconcile the single alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/check-freshness.mjs

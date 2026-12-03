@@ -56,7 +56,7 @@ export function renderEpics(epics, escape) {
     const status = blocked
       ? ''
       : (total > 0 && e.open === 0) || e.state === 'CLOSED' ? `<span class="chip done">${check}Done</span>` : '';
-    return `<li class="card epic${blocked ? ' is-blocked' : ''}"><h3><a href="${issue(e.number)}"><span class="id mono">#${e.number}</span> ${escape(e.title)}</a></h3>` +
+    return `<li class="card epic${blocked ? ' is-blocked' : ''}" data-epic="${e.number}"><h3><a href="${issue(e.number)}"><span class="id mono">#${e.number}</span> ${escape(e.title)}</a></h3>` +
       (total ? `<span class="pct num">${percent}%</span><div class="bar sm" role="progressbar" aria-label="${escape(e.title)}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${e.closed}" aria-valuetext="${e.closed} of ${total} slices done"><i style="--p:${percent}%"></i></div>` : '') +
       `<div class="meta"><span class="${total ? 'num' : 'none'}">${total ? `${e.closed} of ${total} done; ${e.open} open` : 'No slices planned'}</span><span class="num">${e.open_prs} open PRs</span><span class="num">${e.merged_last_24h} merged in 24 h</span>${status}</div>${blockedBadge(items, escape)}</li>`;
   }).join('');
