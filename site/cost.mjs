@@ -13,6 +13,18 @@ const dayRoles = (d) => !Object.hasOwn(d, 'roles') || (d.roles && typeof d.roles
     orNull(num)(r.unitsPerMerge, 1e7) && (d.merges === null || consistent(r.units, d.merges, r.unitsPerMerge))));
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+const withOptional = (value, keys, optional) => value && typeof value === 'object' && !Array.isArray(value) &&
+  keys.every((key) => Object.hasOwn(value, key)) && Object.keys(value).every((key) => keys.includes(key) || optional.includes(key));
+// The optional Copilot usage the producer publishes at the top level and on each series day; ratios must follow from the container's merges.
+const COPILOT_FIGURES = ['calls', 'units', 'unitsPerMerge', 'aiCredits', 'aiCreditsPerMerge'];
+const copilotFigures = (r, merges) => exact(r, COPILOT_FIGURES) && whole(r.calls, 1e12) && num(r.units, 1e12) &&
+  orNull(num)(r.unitsPerMerge, 1e7) && orNull(num)(r.aiCredits, 1e12) && orNull(num)(r.aiCreditsPerMerge, 1e7) &&
+  (r.aiCredits !== null || r.aiCreditsPerMerge === null) && consistent(r.units, merges, r.unitsPerMerge);
+const copilotOk = (c, merges) => exact(c, [...COPILOT_FIGURES, 'complete', 'vmsReporting', 'incompleteVms', 'byRole']) &&
+  copilotFigures(Object.fromEntries(COPILOT_FIGURES.map((key) => [key, c[key]])), merges) && typeof c.complete === 'boolean' &&
+  whole(c.vmsReporting, 1e4) && whole(c.incompleteVms, 1e4) && c.byRole && typeof c.byRole === 'object' && !Array.isArray(c.byRole) &&
+  Object.entries(c.byRole).every(([name, r]) => ROLES.includes(name) && copilotFigures(r, merges));
+const copilotAbsentOrOk = (v) => !Object.hasOwn(v, 'copilot') || copilotOk(v.copilot, v.merges);
 const whole = (n, high) => Number.isInteger(n) && n >= 0 && n <= high;
 const num = (n, high) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= high;
 const orNull = (check) => (n, high) => n === null || check(n, high);
@@ -23,8 +35,9 @@ const unavailable = (reason) => { console.error(`Cost unavailable: ${reason}`); 
 
 export function validateCost(value, now = Date.now()) {
   const top = ['schema', 'generatedAt', 'day', 'units', 'merges', 'unitsPerMerge', 'coordinationSharePct', 'roles', 'series'];
-  if (!exact(value, top) || value.schema !== 1 || !isDay(value.day) || !whole(value.units, 1e9) ||
-    !orNull(whole)(value.merges, 1e6) || !orNull(num)(value.unitsPerMerge, 1e7) || !orNull(num)(value.coordinationSharePct, 100))
+  if (!withOptional(value, top, ['copilot']) || value.schema !== 1 || !isDay(value.day) || !whole(value.units, 1e9) ||
+    !orNull(whole)(value.merges, 1e6) || !orNull(num)(value.unitsPerMerge, 1e7) || !orNull(num)(value.coordinationSharePct, 100) ||
+    !copilotAbsentOrOk(value))
     return unavailable('invalid schema');
   if (!consistent(value.units, value.merges, value.unitsPerMerge)) return unavailable('inconsistent ratio');
   if (typeof value.generatedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value.generatedAt) ||
@@ -33,8 +46,9 @@ export function validateCost(value, now = Date.now()) {
     !Object.entries(value.roles).every(([name, r]) => ROLES.includes(name) && exact(r, ['units', 'unitsPerMerge']) &&
       whole(r.units, 1e9) && orNull(num)(r.unitsPerMerge, 1e7))) return unavailable('invalid roles');
   if (!Array.isArray(value.series) || value.series.length !== 7 ||
-    !value.series.every((d) => (exact(d, SERIES_KEYS) || exact(d, [...SERIES_KEYS, 'roles'])) && dayRoles(d) && isDay(d.day) &&
-      orNull(whole)(d.units, 1e9) && orNull(whole)(d.merges, 1e6) && orNull(num)(d.unitsPerMerge, 1e7) && orNull(num)(d.coordinationSharePct, 100)))
+    !value.series.every((d) => withOptional(d, SERIES_KEYS, ['roles', 'copilot']) && isDay(d.day) &&
+      orNull(whole)(d.units, 1e9) && orNull(whole)(d.merges, 1e6) && orNull(num)(d.unitsPerMerge, 1e7) && orNull(num)(d.coordinationSharePct, 100) &&
+      dayRoles(d) && copilotAbsentOrOk(d)))
     return unavailable('invalid series');
   const days = value.series.map((d) => d.day);
   if (days.some((d, i) => i && d <= days[i - 1]) || days[6] !== value.day ||
@@ -50,32 +64,43 @@ const pacific = (at) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Lo
 
 export function renderCostTile(cost, now = Date.now()) {
   if (!cost) return card('<p class="none">Data unavailable</p>');
-  const unmeasured = cost.units === 0;
-  const ratio = unmeasured ? null : cost.unitsPerMerge;
+  const cp = cost.copilot;
+  const unmeasured = !cp && cost.units === 0;
+  const ratio = cp ? cp.unitsPerMerge : unmeasured ? null : cost.unitsPerMerge;
   const old = now - Date.parse(cost.generatedAt) > STALE_AFTER;
   const shown = ratio === null ? null : Number(fmt(ratio));  // the verdict follows the number shown
   const verdict = ratio === null ? '' : shown > COST_TARGET ? ` (above the ${COST_TARGET} target)` : ` (within the ${COST_TARGET} target)`;
-  const head = '<p class="sub">Legacy-only coverage: Copilot CLI usage is excluded. This is not total fleet cost.</p>' +
+  const merged = cp && cost.merges ? ` across ${cost.merges} merge${cost.merges === 1 ? '' : 's'}` : '';
+  const partial = cp && !cp.complete
+    ? `<p class="sub partial">partial: ${cp.vmsReporting} of ${cp.vmsReporting + cp.incompleteVms} VMs reporting</p>` : '';
+  const head = (cp ? '<p class="sub">Copilot CLI usage units; legacy Claude Code and Codex usage is shown only where recorded.</p>'
+    : '<p class="sub">Legacy-only coverage: Copilot CLI usage is excluded. This is not total fleet cost.</p>') +
     (unmeasured ? '<div class="none">No legacy usage recorded; Copilot cost not measured</div>'
     : ratio === null ? '<div class="none">Data unavailable</div>'
-    : `<div class="stat num">${fmt(ratio)}<small>units per merge ${old ? `on ${cost.day}` : 'today'}, target ${COST_TARGET}${verdict}</small></div>`);
-  const roles = ['Lead', 'Chief', 'Builder', 'Reviewer'].filter((name) => cost.roles[name]).map((name) => {
-    const r = cost.roles[name];
-    return `<tr><th scope="row">${name}</th><td>${r.unitsPerMerge === null ? 'Data unavailable' : fmt(r.unitsPerMerge)}</td><td>${r.units}</td></tr>`;
+    : `<div class="stat num">${fmt(ratio)}<small>units per merge ${old ? `on ${cost.day}` : 'today'}${merged}, target ${COST_TARGET}${verdict}</small></div>`) + partial;
+  const copilotRoles = (c) => c && Object.keys(c.byRole).some((name) => name !== 'Other') ? c.byRole : null;
+  const roleSource = copilotRoles(cp) ?? cost.roles;
+  const roles = ['Lead', 'Chief', 'Builder', 'Reviewer'].filter((name) => roleSource[name]).map((name) => {
+    const r = roleSource[name];
+    return `<tr><th scope="row">${name}</th><td>${r.unitsPerMerge === null ? 'Data unavailable' : fmt(r.unitsPerMerge)}</td><td>${fmt(r.units)}</td></tr>`;
   }).join('');
-  const share = unmeasured || cost.coordinationSharePct === null
+  const total = Object.values(roleSource).reduce((sum, r) => sum + r.units, 0);
+  const share = copilotRoles(cp) ? (total > 0 ? `${fmt(((roleSource.Lead?.units ?? 0) + (roleSource.Chief?.units ?? 0)) / total * 100)}% of Copilot units` : 'not measurable without recorded units')
+    : unmeasured || cost.coordinationSharePct === null
     ? 'not measurable without recorded legacy units' : `${fmt(cost.coordinationSharePct)}% of recorded legacy units`;
-  const max = Math.max(COST_TARGET * 1.25, ...cost.series.map((d) => d.unitsPerMerge ?? 0));
+  const value = (d) => d.copilot ? d.copilot.unitsPerMerge : d.units === 0 ? null : d.unitsPerMerge;  // null is a gap, never 0
+  const rolesOf = (d) => d.copilot ? copilotRoles(d.copilot) ?? {} : d.roles ?? {};
+  const max = Math.max(COST_TARGET * 1.25, ...cost.series.map((d) => value(d) ?? 0));
   const y = (v) => (112 - v / max * 100).toFixed(1);
-  const split = (d) => d.roles && Object.keys(d.roles).length && Object.values(d.roles).every((r) => r.unitsPerMerge !== null);
+  const split = (d) => Object.keys(rolesOf(d)).length && Object.values(rolesOf(d)).every((r) => r.unitsPerMerge !== null);
   const bars = cost.series.map((d, i) => {
-    if (d.units === 0 || d.unitsPerMerge === null) return '';
+    if (value(d) === null) return '';
     const x = (8 + i * 78).toFixed(0), today = i === 6 ? ' today' : '';
-    if (!split(d)) return `<rect class="cost-bar${today}" x="${x}" width="60" y="${y(d.unitsPerMerge)}" height="${(112 - y(d.unitsPerMerge)).toFixed(1)}"/>`;
+    if (!split(d)) return `<rect class="cost-bar${today}" x="${x}" width="60" y="${y(value(d))}" height="${(112 - y(value(d))).toFixed(1)}"/>`;
     let base = 0;  // a card-coloured outline separates segments, so colour is never the only cue
-    const segs = STACK.filter((name) => d.roles[name]?.unitsPerMerge > 0).map((name) => {
-      const top = base + d.roles[name].unitsPerMerge, h = y(base) - y(top);
-      const out = `<rect class="cost-seg role-${name.toLowerCase()}" x="${x}" width="60" y="${y(top)}" height="${h.toFixed(1)}"><title>${name}: ${fmt(d.roles[name].unitsPerMerge)}</title></rect>`;
+    const segs = STACK.filter((name) => rolesOf(d)[name]?.unitsPerMerge > 0).map((name) => {
+      const top = base + rolesOf(d)[name].unitsPerMerge, h = y(base) - y(top);
+      const out = `<rect class="cost-seg role-${name.toLowerCase()}" x="${x}" width="60" y="${y(top)}" height="${h.toFixed(1)}"><title>${name}: ${fmt(rolesOf(d)[name].unitsPerMerge)}</title></rect>`;
       base = top; return out;
     }).join('');
     return `<g class="cost-day${today}">${segs}</g>`;
@@ -88,11 +113,12 @@ export function renderCostTile(cost, now = Date.now()) {
 <div class="axis-l" aria-hidden="true"><span>6 days ago</span><span>Today (dashed line: target ${COST_TARGET})</span></div>${legend}`;
   const cell = (v) => `<td>${v === null || v === undefined ? 'Data unavailable' : fmt(v)}</td>`;
   const roleCols = anySplit ? STACK.map((name) => `<th scope="col">${name}</th>`).join('') : '';
-  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${d.units === 0 ? '<td>No legacy usage recorded</td>' : cell(d.unitsPerMerge)}${anySplit ? STACK.map((name) =>
-    cell(d.units === 0 ? null : d.roles?.[name] ? d.roles[name].unitsPerMerge : d.unitsPerMerge === null || !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
+  const rows = cost.series.map((d) => `<tr><td>${d.day}</td>${!d.copilot && d.units === 0 ? '<td>No legacy usage recorded</td>' : cell(value(d))}${anySplit ? STACK.map((name) =>
+    cell(value(d) === null ? null : rolesOf(d)[name] ? rolesOf(d)[name].unitsPerMerge : !split(d) ? null : 0)).join('') : ''}</tr>`).join('');
   return card(`${head}${old ? staleBadge({ stale_since: cost.generatedAt }) : ''}<p class="sub">Of all units, the coordination (Lead and Chief) share is ${share}.</p>
 <table aria-label="Units per merge by role"><thead><tr><th scope="col">Role</th><th scope="col">Units per merge</th><th scope="col">Units today</th></tr></thead><tbody>${roles}</tbody></table>
 ${chart}<details><summary>View as a table</summary><table><caption>Units per merge, last 7 days (Pacific days)</caption>
 <thead><tr><th scope="col">Date</th><th scope="col">Units per merge</th>${roleCols}</tr></thead><tbody>${rows}</tbody></table></details>
-<p class="sub">Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges, no legacy usage, or missing legacy data, not zero fleet cost.${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
+<p class="sub">${cp ? 'Copilot CLI usage units over all merges of both repos; not AI credits. Gaps mean no merges or no usage data, not zero fleet cost.'
+  : 'Claude Code and Codex model-call units (Opus 15, others 1) over all merges of both repos; not Copilot credits. Gaps mean no merges, no legacy usage, or missing legacy data, not zero fleet cost.'}${old ? '' : ` Updated ${pacific(cost.generatedAt)}.`}</p>`);
 }

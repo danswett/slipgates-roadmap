@@ -191,3 +191,61 @@ test('role colours are fixed tokens that pass 3:1 against the card in light and 
     assert.ok(ratio(pick(dark, token), pick(dark, 'card')) >= 3, `${cls} dark`);
   }
 });
+
+// Real cost.json from the fleet-counts branch after the Copilot producer shipped: legacy units are 0, a copilot object carries the usage.
+const REAL = JSON.parse(readFileSync(new URL('./fixtures/cost-copilot.json', import.meta.url), 'utf8'));
+const REAL_NOW = Date.parse('2026-12-03T02:30:00Z');
+const realWith = (copilot) => ({ ...REAL, copilot, series: [...REAL.series.slice(0, 6), { ...REAL.series[6], copilot }] });
+
+test('the real Copilot-bearing file validates and the tile headlines Copilot units per merge with the partial note', () => {
+  const html = renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW);
+  assert.match(html, />246.9<small>units per merge today across 176 merges, target 300 \(within the 300 target\)/);
+  assert.match(html, /<p class="sub partial">partial: 4 of 5 VMs reporting<\/p>/);
+  assert.doesNotMatch(html, /Legacy-only coverage|No legacy usage recorded; Copilot cost not measured/);
+  assert.match(html, /<td>2026-12-02<\/td><td>246.9<\/td>/);
+  assert.match(html, /<td>2026-11-29<\/td><td>626.4<\/td>/);  // legacy days keep their numbers
+  assert.match(html, /<td>2026-12-01<\/td><td>No legacy usage recorded<\/td>/);  // neither source: a gap, not 0
+  assert.equal((html.match(/class="cost-bar|class="cost-day/g) ?? []).length, 3);
+});
+
+test('a complete Copilot file has no partial note, and the headline never hides when partial', () => {
+  const complete = { ...REAL.copilot, complete: true, incompleteVms: 0 };
+  assert.doesNotMatch(renderCostTile(validateCost(realWith(complete), REAL_NOW), REAL_NOW), /partial/);
+  assert.match(renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW), /246.9/);
+});
+
+test('Copilot byRole splits the roles only when it has roles other than Other', () => {
+  const byRole = { Builder: { ...REAL.copilot.byRole.Other, units: 1000, unitsPerMerge: 5.7, calls: 10 },
+    Lead: { ...REAL.copilot.byRole.Other, units: 500, unitsPerMerge: 2.8, calls: 5 } };
+  const split = renderCostTile(validateCost(realWith({ ...REAL.copilot, byRole }), REAL_NOW), REAL_NOW);
+  assert.match(split, /<th scope="row">Builder<\/th><td>5.7<\/td><td>1000<\/td>/);
+  assert.match(split, /33.3% of Copilot units/);
+  assert.doesNotMatch(renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW), /<th scope="row">/);
+});
+
+test('the Copilot object is validated field by field and unknown keys stay invalid', () => {
+  const cp = REAL.copilot, role = cp.byRole.Other;
+  const bad = [{ ...REAL, extra: 1 }, { ...REAL, copilot: { ...cp, host: 'x' } }, { ...REAL, copilot: { ...cp, complete: 'no' } },
+    { ...REAL, copilot: { ...cp, unitsPerMerge: 999 } }, { ...REAL, copilot: { ...cp, units: NaN } }, { ...REAL, copilot: { ...cp, calls: 1.5 } },
+    { ...REAL, copilot: { ...cp, vmsReporting: -1 } }, { ...REAL, copilot: { ...cp, aiCredits: null, aiCreditsPerMerge: 3 } },
+    { ...REAL, copilot: null }, { ...REAL, copilot: { ...cp, byRole: { 'alice@host': role } } },
+    { ...REAL, copilot: { ...cp, byRole: { Other: { ...role, host: 'x' } } } }, { ...REAL, copilot: { ...cp, byRole: [] } },
+    realWith({ ...cp, extra: 1 }), { ...REAL, series: REAL.series.map((d, i) => i === 3 ? { ...d, copilot: { ...cp, host: 'x' } } : d) },
+    { ...REAL, series: REAL.series.map((d, i) => i === 3 ? { ...d, extra: 1 } : d) },
+    { ...REAL, series: REAL.series.map((d, i) => i === 6 ? { ...d, merges: JSON.parse('{"toString":null}') } : d) }];
+  for (const value of bad) assert.equal(validateCost(value, REAL_NOW), undefined, JSON.stringify(value).slice(0, 120));
+  assert.ok(validateCost({ ...REAL, copilot: { ...cp, aiCredits: 120.5, aiCreditsPerMerge: 0.7 } }, REAL_NOW));
+});
+
+test('legacy-only files still render with no partial note', () => {
+  const html = renderCostTile(validateCost(sample(), NOW), NOW);
+  assert.match(html, />300<small>units per merge today, target 300/);
+  assert.doesNotMatch(html, /partial/);
+});
+
+test('the page builds from the real Copilot-bearing file and shows the number', () => {
+  const html = build({ ...REAL, generatedAt: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') });
+  const tile = html.match(/<section class="card cost"[\s\S]*?<\/section>/)[0];
+  assert.match(tile, />246.9<small>/);
+  assert.match(tile, /partial: 4 of 5 VMs reporting/);
+});
