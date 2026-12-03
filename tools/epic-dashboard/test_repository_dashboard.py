@@ -534,4 +534,7 @@ class DescendantRollupTests(unittest.TestCase):
             self.grandchild[field]["nodes"] = [dict(state="UNKNOWN", repository={"nameWithOwner": repo.R})]
             with self.subTest(state_field=field), self.assertRaises(ValueError):
                 self.read()
+            self.grandchild[field]["nodes"][0]["repository"] = None
+            with self.assertRaises(ValueError):
+                self.read()
             self.grandchild[field]["nodes"] = []

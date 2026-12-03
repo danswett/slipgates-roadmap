@@ -121,7 +121,10 @@ def issue_complete(issue, linked=False):
         items = complete_nodes(issue.get(field), name)
         if field != "labels":
             for item in items:
-                if item.get("repository", {}).get("nameWithOwner", R) == R:
+                repository = item.get("repository", {})
+                if not isinstance(repository, dict):
+                    raise ValueError("Incomplete related repository")
+                if repository.get("nameWithOwner", R) == R:
                     blocker_is_open(item.get("state"))
 
 
