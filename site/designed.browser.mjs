@@ -173,9 +173,25 @@ test('designed roadmap renders on phone and desktop without outside requests', {
           const beforeResume = requests.filter(url => publicUrls.includes(url.split('?')[0])).length;
           fixtureMode = 'blocked';
           await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
-          await liveReady('unavailable');
+          await liveReady('stale');
           assert.equal(requests.filter(url => publicUrls.includes(url.split('?')[0])).length, beforeResume + 4, 'persisted resume rereads public data and three aggregate files');
-          assert.equal(await evaluate("[...document.querySelectorAll('[data-live-counts]')].every(e => /unavailable/i.test(e.textContent)) && document.querySelector('[data-live-merged] .stat').textContent === '100'"), true);
+          assert.deepEqual(await evaluate(`({ people: [...document.querySelectorAll('.people .stat')].map(e => e.textContent),
+            fleet: document.querySelector('[data-live-counts="fleet"] p')?.textContent,
+            cost: document.querySelector('[aria-labelledby="h-cost"] .stat')?.firstChild.textContent,
+            merged: document.querySelector('[data-live-merged] .stat')?.textContent })`),
+            { people: ['7', '4'], fleet: 'Issues open: 4; resolved: 9; commits: 12345', cost: '1', merged: '199' },
+            'a blocked persisted resume retains the last-good aggregate values and combined merged total');
+          const lastGoodTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
+            month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(fixtureAt)) + ' PT';
+          assert.deepEqual(await evaluate(`['[data-live-counts="people"]', '[data-live-counts="fleet"]', '[data-cost-generated-at]'].map(selector => {
+            const root = document.querySelector(selector), badge = root.querySelector('.stale-badge');
+            return { state: root.dataset.liveState, badge: badge?.textContent,
+              visible: !!badge?.getClientRects().length && getComputedStyle(badge).visibility === 'visible',
+              lastGood: root.textContent.includes(${JSON.stringify(`Last good value from ${lastGoodTime}`)}),
+              at: root.querySelector('[data-live-counts-age]')?.dateTime };
+          })`), [fixtureAt, fixtureAt, fixtureAt.replace(/\.\d{3}Z$/, 'Z')].map(at =>
+            ({ state: 'stale', badge: 'Stale', visible: true, lastGood: true, at })),
+            'each retained aggregate shows a visible Stale badge, last-good Pacific time and original source timestamp');
           fixtureMode = 'fresh'; fixtureAt = value.updatedAt;
           await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
           await liveReady();
