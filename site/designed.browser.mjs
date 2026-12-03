@@ -67,7 +67,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
     const evaluate = async (expression) => { const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); assert.equal(result.exceptionDetails, undefined, JSON.stringify(result)); return result.result.value; };
     await send('Network.enable'); await send('Page.enable');
     await send('Fetch.enable', { patterns: [{ urlPattern: 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/*', requestStage: 'Request' }] });
-    const liveReady = (state = 'ready') => evaluate(`new Promise((resolve, reject) => { let tries = 0; const check = () => [...document.querySelectorAll('[data-live-counts]')].every(e => e.dataset.liveState === '${state}') ? resolve() : ++tries > 300 ? reject(new Error('Live fixtures did not finish')) : setTimeout(check, 10); check(); })`);
+    const liveReady = (state = 'ready', selector = '[data-live-counts]') => evaluate(`new Promise((resolve, reject) => { let tries = 0; const check = () => [...document.querySelectorAll('${selector}')].every(e => e.dataset.liveState === '${state}') ? resolve() : ++tries > 300 ? reject(new Error('Live fixtures did not finish')) : setTimeout(check, 10); check(); })`);
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
     for (const width of [390, 820, 1180, 1376]) for (const state of ['fresh', 'partial', 'missing', 'stale']) {
       fixtureMode = state === 'partial' || state === 'stale' ? 'blocked' : 'fresh';
@@ -167,13 +167,13 @@ test('designed roadmap renders on phone and desktop without outside requests', {
           fixtureAt = new Date(producerAt + 7200000).toISOString();
           await send('Page.navigate', { url: `${origin}/?${width}-old-html-fresh-fleet` });
           await evaluate("new Promise(r => document.readyState === 'complete' ? r() : addEventListener('load', r, { once: true }))");
-          await liveReady();
+          await liveReady('ready', '[data-live-counts], [data-cost-generated-at]');
           assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-live-merged] time')].map(e => ({ at: e.dateTime, stale: !e.parentElement.querySelector('[data-people-stale]').hidden }))"),
             [{ at: value.updatedAt, stale: true }, { at: fixtureAt, stale: false }], 'fresh fleet must not freshen the baked public component');
           const beforeResume = requests.filter(url => publicUrls.includes(url.split('?')[0])).length;
           fixtureMode = 'blocked';
           await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
-          await liveReady('stale');
+          await liveReady('stale', '[data-live-counts], [data-cost-generated-at]');
           assert.equal(requests.filter(url => publicUrls.includes(url.split('?')[0])).length, beforeResume + 4, 'persisted resume rereads public data and three aggregate files');
           assert.deepEqual(await evaluate(`({ people: [...document.querySelectorAll('.people .stat')].map(e => e.textContent),
             fleet: document.querySelector('[data-live-counts="fleet"] p')?.textContent,
