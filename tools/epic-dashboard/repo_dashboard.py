@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from stats import collect
+from followups import is_followup
 
 R = "danswett/agent-bridge"
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -37,8 +38,8 @@ def owner_role(issue):
 
 def public_epics(epics):
     return [dict(epic, children=[c for c in epic["children"]
-                                if c.get("repository", {}).get("nameWithOwner", R) == R])
-            for epic in epics]
+                                if c.get("repository", {}).get("nameWithOwner", R) == R and not is_followup(c)])
+            for epic in epics if not is_followup(epic)]
 
 
 def blocker_is_open(state):
@@ -55,7 +56,7 @@ def blocker_details(issue, titles, states, labels):
         raise ValueError("Incomplete blocker relations")
     declared = body_blockers(issue)
     sources = [(b["repository"]["nameWithOwner"], b["number"], b["title"]) for b in relation["nodes"]
-               if blocker_is_open(b.get("state"))]
+               if b["repository"]["nameWithOwner"] != R or blocker_is_open(b.get("state"))]
     if not relation["nodes"]:
         sources = [(repo, number, titles[str(number)] if repo == R else "private item")
                    for repo, number in declared
@@ -76,6 +77,13 @@ def run(*args):
     return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
 
+def failure_detail(error):
+    """Why a gh call failed: the first line it printed to stderr, capped and with any token shape removed."""
+    lines = ((error.stderr or "") if isinstance(error.stderr, str) else "").strip().splitlines()
+    line = re.sub(r"(?:gh[pousr]_|github_pat_)\w+", "[redacted]", lines[0].strip())[:200] if lines else ""
+    return line or f"gh exited {error.returncode} with no output"
+
+
 def nodes(query, path):
     pages = json.loads(run("gh", "api", "graphql", "--paginate", "--slurp", "-f", f"query={query}"))
     result = []
@@ -89,7 +97,7 @@ def nodes(query, path):
     return result
 
 
-def read():
+def read(previous=None, previous_at=None):
     epics = nodes(f'query($endCursor:String){{{ROOT}{{issues(first:100,after:$endCursor,'
                   f'labels:["epic"],states:[OPEN,CLOSED]){{{PAGE}{{{FIELDS}}}}}}}}}',
                   ("repository", "issues"))
@@ -113,9 +121,10 @@ def read():
                 if repo == R and (str(number) not in titles or str(number) not in states):
                     blocker = json.loads(run("gh", "api", f"repos/{R}/issues/{number}"))
                     titles[str(number)] = blocker["title"]
-                    states[str(number)] = blocker["state"].upper()
+                    state = blocker.get("state")
+                    states[str(number)] = state.upper() if isinstance(state, str) else state
     return {"epics": epics, "priority_body": priority, "blocker_titles": titles,
-            "blocker_states": states, "stats": collect(run)}
+            "blocker_states": states, "stats": collect(run, previous=previous, previous_at=previous_at)}
 
 
 def generate(snapshot, now=None):
@@ -193,11 +202,21 @@ def main():
     parser.add_argument("--json-output", type=Path, default=Path("dashboard-data.json"))
     parser.add_argument("--body-output", type=Path, default=Path("dashboard.md"))
     parser.add_argument("--write", action="store_true", help="Update only issue #755's body")
+    parser.add_argument("--previous", type=Path, help="An earlier roadmap.json: its stats are the last good values for a failed commits/CI read")
     args = parser.parse_args()
+    previous, previous_at = None, None
+    if args.previous:
+        try:
+            earlier = json.loads(args.previous.read_text(encoding="utf-8"))
+            previous, previous_at = earlier["stats"], earlier.get("updatedAt")
+            if not isinstance(previous, dict):
+                previous = previous_at = None
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):  # RecursionError: a file nested too deep for json.loads
+            pass  # no usable earlier file: failed reads stay Data unavailable
     try:
-        data, body = generate(read())
+        data, body = generate(read(previous, previous_at))
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as error:
-        reason = str(error) if isinstance(error, ValueError) else f"Repository read failed ({type(error).__name__})"
+        reason = (str(error) if isinstance(error, ValueError) else f"Repository read failed ({type(error).__name__})" + (f": {failure_detail(error)}" if isinstance(error, subprocess.CalledProcessError) else ""))
         data, body = {"error": reason, "epics": []}, f"# Slipgates: epic dashboard\n\nData unavailable: {reason}\n"
     args.json_output.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     args.body_output.write_text(body, encoding="utf-8")

@@ -1,5 +1,6 @@
 import json
 import tempfile
+import subprocess
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +35,42 @@ class RepositoryDashboardTests(unittest.TestCase):
                 repo.main()
             self.assertIn("Data unavailable: incomplete sub-issues", body.read_text())
             self.assertEqual("incomplete sub-issues", json.loads(output.read_text())["error"])
+
+    def test_previous_file_supplies_last_good_stats_and_its_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = Path(directory) / "data.json", Path(directory) / "body.md", Path(directory) / "prev.json"
+            prev.write_text(json.dumps({"updatedAt": "2026-11-23T20:00:00+00:00", "stats": {"r": {"commits": {"total": 5}}}}))
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                  patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(prev)]):
+                repo.main()
+            read.assert_called_once_with({"r": {"commits": {"total": 5}}}, "2026-11-23T20:00:00+00:00")
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                  patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(Path(directory) / "none.json")]):
+                repo.main()  # a missing or unreadable previous file is just no earlier value
+            read.assert_called_once_with(None, None)
+
+    def test_a_previous_file_nested_too_deep_for_json_is_ignored_not_fatal(self):
+        # roadmap #37 review: json.loads raises RecursionError on a deeply nested file, which main() did not catch
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = Path(directory) / "data.json", Path(directory) / "body.md", Path(directory) / "prev.json"
+            prev.write_text("[" * 100000 + "]" * 100000)
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                     patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(prev)]):
+                repo.main()
+            read.assert_called_once_with(None, None)
+
+    def test_a_failed_gh_call_says_why_in_the_unavailable_reason_without_secrets(self):
+        error = subprocess.CalledProcessError(1, ["gh", "api", "graphql"], output="",
+                                              stderr="gh: API rate limit exceeded for installation (HTTP 403)\nsecond line")
+        with tempfile.TemporaryDirectory() as directory:
+            output, body = Path(directory) / "data.json", Path(directory) / "body.md"
+            with patch.object(repo, "read", side_effect=error), \
+                 patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body)]):
+                repo.main()
+            reason = json.loads(output.read_text())["error"]
+            self.assertIn("Repository read failed (CalledProcessError)", reason)
+            self.assertIn("API rate limit exceeded", reason)
+            self.assertNotIn("second line", reason)
+        self.assertEqual("gh exited 1 with no output", repo.failure_detail(
+            subprocess.CalledProcessError(1, ["gh"], output="", stderr="  \n")))
+        self.assertLessEqual(len(repo.failure_detail(subprocess.CalledProcessError(1, ["gh"], stderr="x" * 900))), 200)
 
     def test_paginated_reads_reject_graphql_errors(self):
         pages = [{"data":{"repository":{"issues":{"nodes":[{"number":749}]}}}},
@@ -120,10 +157,13 @@ class BlockerTests(unittest.TestCase):
         self.child["body"] = "Blocked by #55: waiting on roster\nClears it: Quality"
         self.assertEqual("waiting on roster", self.generate()["epics"][0]["blockerDetails"][0]["reason"])
         relation.update(title="PRIVATE title", repository={"nameWithOwner": "danswett/slipgates-fleet"})
-        data, body = repo.generate(self.snapshot)
-        self.assertNotIn("PRIVATE", json.dumps(data) + body)
-        self.assertEqual(dict(number=55, title="private item", reason="private item", clearsIt="Quality"),
-                         data["epics"][0]["blockerDetails"][0])
+        for state in (None, "UNKNOWN", "OPEN", "CLOSED", "MERGED"):
+            with self.subTest(private_state=state):
+                relation["state"] = state
+                data, body = repo.generate(self.snapshot)
+                self.assertNotIn("PRIVATE", json.dumps(data) + body)
+                self.assertEqual(dict(number=55, title="private item", reason="private item", clearsIt="Quality"),
+                                 data["epics"][0]["blockerDetails"][0])
 
     def test_private_body_reference_is_redacted_and_unknown_role_is_unassigned(self):
         for reference in ("danswett/slipgates-fleet#313",
@@ -235,8 +275,9 @@ class BlockerTests(unittest.TestCase):
         with patch.object(repo, "nodes", side_effect=[[epic], [self.child]]) as nodes, \
              patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
                                                     json.dumps({"title": "Roster", "state": "closed"})]) as run, \
-             patch.object(repo, "collect", return_value={}):
-            data = repo.read()
+             patch.object(repo, "collect", return_value={}) as collect:
+            data = repo.read(previous={"r": {}}, previous_at="2026-12-02T00:00:00Z")
+        collect.assert_called_once_with(run, previous={"r": {}}, previous_at="2026-12-02T00:00:00Z")
         queries = " ".join(call.args[0] for call in nodes.call_args_list)
         self.assertIn("body", queries)
         self.assertIn("nodes{number title state repository", queries)
@@ -244,9 +285,23 @@ class BlockerTests(unittest.TestCase):
                          [call.args[2] for call in run.call_args_list])
         self.assertEqual("Roster", data["blocker_titles"]["55"])
         self.assertEqual("CLOSED", data["blocker_states"]["55"])
+        public, body = repo.generate(data)
+        self.assertNotIn("slipgates-fleet", json.dumps(public) + body)
+        self.assertEqual("private item", public["epics"][0]["blockerDetails"][0]["title"])
         self.child["labels"]["nodes"] = []
         self.child["body"] = "Blocked by #55"
         self.assertFalse(repo.generate(data)[0]["epics"][0]["blocked"])
+
+    def test_unknown_rest_blocker_states_fail_visibly(self):
+        self.child["body"] = "Blocked by #55"
+        for state in ("unknown", None):
+            with self.subTest(state=state), \
+                 patch.object(repo, "nodes", side_effect=[[dict(self.epic)], [dict(self.child)]]), \
+                 patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
+                     json.dumps({"title": "Roster", "state": state})]), \
+                 patch.object(repo, "collect", return_value={}):
+                with self.assertRaisesRegex(ValueError, "Unknown blocker state"):
+                    repo.generate(repo.read())
 
     def test_read_reuses_known_states_and_fetches_body_reference_once(self):
         self.epic["body"] = "Blocked by #209, #55"
