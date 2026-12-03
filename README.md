@@ -60,6 +60,21 @@ Bars move only when planned children close: builders should put `Fixes #<child>`
 in PRs. Empty epics say No children. Missing/invalid movement fields say
 Movement unavailable on that card, without hiding epic progress.
 
+## Active work
+
+One additional bounded GraphQL query reads public agent-bridge open PRs (100),
+today's Pacific merges (100) and needs-owner issues (50). Totals and truncation
+are kept (`ownerTotal`/`ownerTruncated` cover the issue search). Titles and reasons
+scrub bridge IDs, 16/32-hex tokens, machine names and VM tokens before storage.
+Only number/title, timestamps, status inputs, epic numbers and owner reasons survive;
+authors, branches, bodies, commit messages and reviewer logins are discarded.
+Bodies supply only the existing Clears-it/Blocked-by grammar (80-character reasons).
+Needs you combines deduplicated Owner blockers, owner-flagged PRs and needs-owner
+issues: five rows then Show all. Private blockers have no link or identifying text.
+A failed active read carries a validated previous activeWork with its original
+Stale time; otherwise only this panel says Data unavailable. It never blocks
+`--require-data`, hides epics or changes the generated issue dashboard body.
+
 Blockers come from GitHub's blocked-by relation first, then issue-body lines:
 ```
 Blocked by #55, #12: waiting on the roster and reply path

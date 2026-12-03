@@ -46,7 +46,7 @@ function page() {
   const list = el('epics', { parentElement: el() });
   Object.defineProperty(list, 'innerHTML', { set() { changed.push('epics'); } });
   const parts = { 'header .stamp time': time, '.charts': el('charts'), '.epics': list, '[aria-labelledby="h-bl"]': el('blockers'),
-    '[aria-labelledby="h-need"]': null, '[data-roadmap-order]': null, main: el('main', { insertAdjacentHTML() { changed.push('needs'); } }) };
+    '[aria-labelledby="h-need"]': null, '[data-roadmap-order]': null, '[data-active-needs]': null, main: el('main', { insertAdjacentHTML() { changed.push('needs'); } }) };
   const root = { querySelector: s => s in parts ? parts[s] : el(s), querySelectorAll: s => s === '.tiles .card' ? cards : [] };
   return { root, cards, parts, changed };
 }

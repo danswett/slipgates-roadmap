@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from stats import collect
 from followups import is_followup
+from active_work import collect_active
 
 R = "danswett/agent-bridge"
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -298,17 +299,21 @@ def main():
     parser.add_argument("--write", action="store_true", help="Update only issue #755's body")
     parser.add_argument("--previous", type=Path, help="An earlier roadmap.json: its stats are the last good values for a failed commits/CI read")
     args = parser.parse_args()
-    previous, previous_at = None, None
+    previous, previous_at, previous_active = None, None, None
     if args.previous:
         try:
             earlier = json.loads(args.previous.read_text(encoding="utf-8"))
-            previous, previous_at = earlier["stats"], earlier.get("updatedAt")
+            if not isinstance(earlier, dict):
+                raise ValueError("Previous roadmap must be an object")
+            previous, previous_at, previous_active = earlier.get("stats"), earlier.get("updatedAt"), earlier.get("activeWork")
             if not isinstance(previous, dict):
                 previous = previous_at = None
         except (OSError, ValueError, KeyError, TypeError, RecursionError):  # RecursionError: a file nested too deep for json.loads
             pass  # no usable earlier file: failed reads stay Data unavailable
     try:
-        data, body = generate(read(previous, previous_at))
+        snapshot = read(previous, previous_at)
+        data, body = generate(snapshot)
+        data["activeWork"] = collect_active(run, public_epics(snapshot["epics"]), owner_role, body_blockers, previous_active)
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as error:
         reason = (str(error) if isinstance(error, ValueError) else f"Repository read failed ({type(error).__name__})" + (f": {failure_detail(error)}" if isinstance(error, subprocess.CalledProcessError) else ""))
         data, body = {"error": reason, "epics": []}, f"# Slipgates: epic dashboard\n\nData unavailable: {reason}\n"

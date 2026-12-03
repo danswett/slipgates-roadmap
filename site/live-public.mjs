@@ -6,6 +6,7 @@ import { staleBadge } from './stale.mjs';
 import { renderPeopleCounts } from './people-at-work.mjs';
 import { renderCostTile } from './cost.mjs';
 import { renderFollowups } from './followups.mjs';
+import { renderNeedsYou } from './active-work.mjs';
 
 export const heroIntro = '<h1>Where Slipgates stands</h1><p class="lede">Progress on each epic, and how fast the work is landing. Public repository data only.</p>';
 export const clock = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2.5"/></svg>';
@@ -54,7 +55,7 @@ const skeleton = () => `<section class="hero">${heroIntro}
 <div class="hero-bar">${heroBar}</div></section>
 <div class="grid tiles" aria-label="Totals">${['Commits', 'Pull requests merged', 'Issues resolved', 'Follow-up debt'].map(title => `<div class="card"><h2>${title}</h2></div>`).join('\n')}
 <div class="card"><h2>People at work</h2><div data-live-counts="people">${renderPeopleCounts()}</div></div></div><div class="grid">${renderCostTile()}</div><div class="grid charts"></div>
-<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}${renderOrder()}<ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
+<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}${renderOrder()}${renderNeedsYou()}<ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
 export function validRoadmap(value, now = Date.now()) {
   return value && !Object.hasOwn(value, 'error') && !Object.hasOwn(value, 'unavailable') && typeof value.updatedAt === 'string' &&
     Number.isFinite(Date.parse(value.updatedAt)) && Date.parse(value.updatedAt) <= now + 60000 &&
@@ -121,6 +122,8 @@ export function applyRoadmap(root, value, fleet) {
   const list = root.querySelector('.epics'); keep(list, renderEpics(epics, escape), true);
   const order = root.querySelector('[data-roadmap-order]');
   if (order) keep(order, renderOrder(value.order));
+  const needsYou = root.querySelector('[data-active-needs]');
+  if (needsYou) keep(needsYou, renderNeedsYou(value.activeWork, epics));
   for (const badge of list.parentElement.querySelectorAll('[data-input-generated-at]')) badge.dataset.inputGeneratedAt = at;
   const blockers = keep(root.querySelector('[aria-labelledby="h-bl"]'), renderBlockers(epics, escape));
   const needs = root.querySelector('[aria-labelledby="h-need"]'), html = renderNeedsBlocker(epics, escape);

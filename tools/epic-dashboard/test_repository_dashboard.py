@@ -15,6 +15,8 @@ ORDER = {"data": {"repository": {"issue": {"body": "", "lastEditedAt": "2026-12-
 class RepositoryDashboardTests(unittest.TestCase):
     def setUp(self):
         self.fixture = json.loads(Path(__file__).with_name("repository_fixture.json").read_text())
+        self.addCleanup(patch.stopall)
+        patch.object(repo, "collect_active", return_value={"error": "Active work read failed"}).start()
 
     def test_epics_children_and_unique_merges_feed_the_table_and_json(self):
         data, body = repo.generate(self.fixture, datetime.fromisoformat("2026-11-10T13:00:00+00:00"))
@@ -58,6 +60,26 @@ class RepositoryDashboardTests(unittest.TestCase):
             with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                     patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(prev)]):
                 repo.main()
             read.assert_called_once_with(None, None)
+
+    def test_non_object_previous_file_does_not_break_fresh_collection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = [Path(directory) / n for n in ("data.json", "body.md", "previous.json")]
+            for value in ([], "bad", 1, None):
+                prev.write_text(json.dumps(value))
+                with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}), patch(
+                        "sys.argv", ["repo", "--previous", str(prev), "--json-output", str(output), "--body-output", str(body)]):
+                    repo.main()
+                self.assertEqual([], json.loads(output.read_text())["epics"])
+
+    def test_previous_active_work_is_supplied_even_without_previous_stats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = [Path(directory) / n for n in ("data.json", "body.md", "previous.json")]
+            prev.write_text(json.dumps({"activeWork": {"error": "old failure"}}))
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}), patch(
+                    "sys.argv", ["repo", "--previous", str(prev), "--json-output", str(output), "--body-output", str(body)]):
+                repo.main()
+            self.assertEqual({"error": "old failure"}, repo.collect_active.call_args.args[-1])
+            self.assertEqual({"error": "Active work read failed"}, json.loads(output.read_text())["activeWork"])
 
     def test_a_failed_gh_call_says_why_in_the_unavailable_reason_without_secrets(self):
         error = subprocess.CalledProcessError(1, ["gh", "api", "graphql"], output="",
