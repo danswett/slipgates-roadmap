@@ -40,6 +40,26 @@ through the caller's repository credential in `gh`; no Project access or new sec
 Read errors yield visible `Data unavailable` and JSON `error`, exit 0; write errors fail.
 Run `python -m unittest discover -s tools/epic-dashboard -v`; Windows Python needs `tzdata`.
 
+## Order and movement
+
+The one order source is [agent-bridge #696](https://github.com/danswett/agent-bridge/issues/696),
+not `backlog/backlog.md`; choosing the source is a Chief/owner decision.
+A `<!-- roadmap-order -->` / `<!-- /roadmap-order -->` block takes precedence:
+each line contributes its first reference only, if it is an open public epic.
+Otherwise the first Rank | Epic table under `## Current order` supplies the first
+reference in each Epic cell; earlier orders and later tables are ignored.
+Non-epics and closed epics are recorded in
+`order.ignored`; unranked epics follow priority labels, then issue number.
+The latest valid `Order confirmed YYYY-MM-DD by ...` line supplies the confirmation
+date (never the by text). Dates beyond tomorrow Pacific are ignored. Missing or
+seven-day-old confirmations warn; without confirmation the Pacific edit time is shown.
+Moving means a child closed within 24 hours; this week is the rolling seven days.
+Stalled means open children and at least three days without a child close or
+linked PR merge (or an epic at least three days old that never moved).
+Bars move only when planned children close: builders should put `Fixes #<child>`
+in PRs. Empty epics say No children. Missing/invalid movement fields say
+Movement unavailable on that card, without hiding epic progress.
+
 Blockers come from GitHub's blocked-by relation first, then issue-body lines:
 ```
 Blocked by #55, #12: waiting on the roster and reply path

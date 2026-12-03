@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    & node --test
+    & node --test --test-concurrency=1
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if (Test-Path 'tools\epic-dashboard') {
         & python -B -m unittest discover -s (Join-Path 'tools' 'epic-dashboard') -v
