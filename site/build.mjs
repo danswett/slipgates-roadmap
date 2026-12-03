@@ -11,6 +11,7 @@ import { renderCostTile } from './cost.mjs';
 import { digest, stamped, heroIntro, clock } from './live-public.mjs';
 import { MAX_AGE, inputBadge, inputTimes } from './freshness.mjs';
 import { renderFollowups } from './followups.mjs';
+import { renderNeedsYou } from './active-work.mjs';
 
 // --require-data (the Pages build): refuse to publish the unavailable page, so the last good page stays live.
 const args = process.argv.slice(2), requireData = args.includes('--require-data');
@@ -73,12 +74,12 @@ ${tile('Pull requests merged', mergedTile() + staleBadge(stats?.merges, stats?.p
 ${tile('Issues resolved', `<div class="stat num">${count(issues?.resolved)}<small>of ${count(issues?.total)}</small></div><div class="sub">All issues, not planned completion</div>`)}
 ${tile('Follow-up debt', renderFollowups(stats?.followups), stats?.followups ? timestamp : false)}
 ${tile('People at work', peopleTile(), false)}</div><div class="grid" data-cost-generated-at="${escape(costCounts?.generatedAt ?? '')}">${renderCostTile(costCounts)}</div>${stamped(renderCharts(stats, timestamp), renderCharts(stats))}
-<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(inputs.epics)}${renderOrder(value.order)}<ul class="epics" data-sum="${digest(epicsHtml)}">${epicsHtml}</ul></section>${stamped(renderBlockers(epics, escape))}${stamped(renderNeedsBlocker(epics, escape))}`;
+<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(inputs.epics)}${renderOrder(value.order)}${stamped(renderNeedsYou(value.activeWork, epics))}<ul class="epics" data-sum="${digest(epicsHtml)}">${epicsHtml}</ul></section>${stamped(renderBlockers(epics, escape))}${stamped(renderNeedsBlocker(epics, escape))}`;
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'freshness.json'), JSON.stringify({ schema: 1, inputs }));
 for (const asset of ['tokens.css', 'style.css', 'blockers.css', 'fonts', 'freshness.mjs', 'people-freshness.mjs', 'live-counts.mjs', 'people-at-work.mjs', 'fleet-counts.mjs']) cpSync(fileURLToPath(new URL(asset, import.meta.url)), join(out, asset), { recursive: true });
 writeFileSync(join(out, 'CNAME'), 'roadmap.slipgates.com\n');
-for (const asset of ['live-public.mjs', 'epics.mjs', 'charts.mjs', 'cost.mjs', 'stale.mjs', 'followups.mjs'])
+for (const asset of ['live-public.mjs', 'epics.mjs', 'charts.mjs', 'cost.mjs', 'stale.mjs', 'followups.mjs', 'active-work.mjs'])
   cpSync(fileURLToPath(new URL(asset, import.meta.url)), join(out, asset));
 writeFileSync(join(out, 'index.html'), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
