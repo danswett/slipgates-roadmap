@@ -4,6 +4,17 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { renderMergedCounts } from './fleet-counts.mjs';
+
+test('merged-source timestamps show Pacific winter/summer time and retain machine-readable instants', () => {
+  for (const [at, text] of [['2026-12-02T16:10:10.392595+00:00', /Dec 2, 8:10[\s ]AM PT/],
+    ['2026-07-02T16:10:10Z', /Jul 2, 9:10[\s ]AM PT/]]) {
+    const html = renderMergedCounts(10, 2, undefined, at);
+    assert.ok(html.includes(`datetime="${at}"`));
+    assert.match(html, text);
+    assert.doesNotMatch(html, />2026-.*T.*<\/time>|\(UTC\)/);
+  }
+});
 
 const bins = (prefix, size) => Object.fromEntries(Array.from({ length: size },
   (_, i) => [`${prefix}${String(i).padStart(2, '0')}`, i + 1]));
@@ -54,14 +65,12 @@ test('missing, malformed, stale or non-allow-listed fleet data fails only its pa
   const counts = sample();
   const missing = { ...counts }; delete missing.commits;
   const missingBin = { ...counts }; delete missingBin.mergeHour23;
-  const placeholder = Object.fromEntries(Object.keys(counts).map((key) => [key, 0]));
-  Object.assign(placeholder, { schema: 1, generatedAt: '1970-01-01T00:00:00Z' });
-  for (const input of [undefined, '{', null, [], missing, missingBin, placeholder, { ...counts, schema: 2 },
+  for (const input of [undefined, '{', null, [], missing, missingBin, { ...counts, schema: 2 },
     { ...counts, prsMerged24h: 301 }, { ...counts, prsMerged14d: 106 }, { ...counts, mergeHour24: 0 },
     { ...counts, mergeHour00: 1.5 }, { ...counts, mergeDay00: -1 },
     ...['100', 1.5, -1, 100000001, true, null, {}].map((prsMergedTotal) => ({ ...counts, prsMergedTotal })),
     ...['4', 1.5, -1, 100000001, true, {}, []].map((issuesOpen) => ({ ...counts, issuesOpen })),
-    ...['not a time', null, new Date(Date.now() - 7201000).toISOString(),
+    ...['not a time', null,
       new Date(Date.now() + 3600000).toISOString()].map((generatedAt) => ({ ...counts, generatedAt }))]) {
     const { html, stderr } = render(input);
     assert.match(html, /Fleet counts unavailable/);
@@ -81,14 +90,19 @@ test('merged tile sums validated all-time counts and labels a legacy fleet file 
   const publicAt = combined.match(/data-generated-at="([^"]+)"/)?.[1];
   assert.ok(publicAt && combined.includes(`agent-bridge Updated at <time data-people-generated-at datetime="${publicAt}"`));
   assert.match(combined, /slipgates-fleet Updated at <time/);
-  for (const fleet of [sample(), undefined, { ...counts, generatedAt: '1970-01-01T00:00:00Z' }]) {
+  const legacy = sample();
+  for (const fleet of [legacy, undefined, '{']) {
     const partial = tile(render(fleet).html);
     assert.match(partial, /class="stat num">789<\/div>/);
     assert.match(partial, /17 in the last 24 h/);
     assert.match(partial, /agent-bridge only/);
+    if (fleet === legacy) assert.match(partial, /agent-bridge only; fleet total absent from this public response/);
+    else assert.doesNotMatch(partial, /fleet total absent/);
   }
   const zero = tile(render({ ...counts, prsMergedTotal: 0 }, true, 0).html);
   assert.match(zero, /class="stat num">0<\/div>/);
+  assert.match(zero, /317 in the last 24 h/);
+  assert.doesNotMatch(zero, /agent-bridge only|fleet total absent/);
   const missingPublic = render(counts, true, null);
   assert.match(tile(missingPublic.html), /Data unavailable/);
   assert.doesNotMatch(tile(missingPublic.html), /class="stat num">/);

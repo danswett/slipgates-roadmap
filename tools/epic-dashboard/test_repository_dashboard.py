@@ -37,6 +37,26 @@ class RepositoryDashboardTests(unittest.TestCase):
             self.assertIn("Data unavailable: incomplete sub-issues", body.read_text())
             self.assertEqual("incomplete sub-issues", json.loads(output.read_text())["error"])
 
+    def test_previous_file_supplies_last_good_stats_and_its_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = Path(directory) / "data.json", Path(directory) / "body.md", Path(directory) / "prev.json"
+            prev.write_text(json.dumps({"updatedAt": "2026-11-23T20:00:00+00:00", "stats": {"r": {"commits": {"total": 5}}}}))
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                  patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(prev)]):
+                repo.main()
+            read.assert_called_once_with({"r": {"commits": {"total": 5}}}, "2026-11-23T20:00:00+00:00")
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                  patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(Path(directory) / "none.json")]):
+                repo.main()  # a missing or unreadable previous file is just no earlier value
+            read.assert_called_once_with(None, None)
+
+    def test_a_previous_file_nested_too_deep_for_json_is_ignored_not_fatal(self):
+        # roadmap #37 review: json.loads raises RecursionError on a deeply nested file, which main() did not catch
+        with tempfile.TemporaryDirectory() as directory:
+            output, body, prev = Path(directory) / "data.json", Path(directory) / "body.md", Path(directory) / "prev.json"
+            prev.write_text("[" * 100000 + "]" * 100000)
+            with patch.object(repo, "read", return_value={"epics": [], "priority_body": ""}) as read,                     patch("sys.argv", ["repo_dashboard", "--json-output", str(output), "--body-output", str(body), "--previous", str(prev)]):
+                repo.main()
+            read.assert_called_once_with(None, None)
+
     def test_a_failed_gh_call_says_why_in_the_unavailable_reason_without_secrets(self):
         error = subprocess.CalledProcessError(1, ["gh", "api", "graphql"], output="",
                                               stderr="gh: API rate limit exceeded for installation (HTTP 403)\nsecond line")
@@ -99,6 +119,40 @@ class RepositoryDashboardTests(unittest.TestCase):
         self.assertEqual([[n * 10] for n in (1, 2, 4, 5, 6, 7)],
                          [[c["number"] for c in epic["children"]] for epic in snapshot["epics"] if epic["number"] != 3])
 
+    # 2026-11-23 16:14Z: one GitHub GraphQL hiccup in the data job became the deployed "Data unavailable" page. A read retries a
+    # transient failure (GraphQL "Something went wrong", a 5xx, a timeout) a few times before it gives up; a real refusal is not retried.
+    def failure(self, message):
+        return subprocess.CalledProcessError(1, ["gh", "api", "graphql"], output="", stderr=message)
+
+    def test_a_read_retries_a_transient_github_failure_and_then_succeeds(self):
+        transient = self.failure("gh: Something went wrong while executing your query on 2026-11-23T16:14:40Z. Please include `D01F:10C6B` when reporting this")
+        good = subprocess.CompletedProcess(["gh"], 0, stdout="{}", stderr="")
+        sleeps = []
+        with patch.object(repo.subprocess, "run", side_effect=[transient, self.failure("gh: HTTP 502: Bad Gateway"), good]) as call, \
+             patch.object(repo.time, "sleep", side_effect=sleeps.append):
+            self.assertEqual(repo.run("gh", "api", "graphql"), "{}")
+        self.assertEqual(call.call_count, 3)
+        self.assertEqual(sleeps, [2, 5])
+
+    def test_a_read_gives_up_after_three_transient_failures_with_the_last_reason(self):
+        with patch.object(repo.subprocess, "run", side_effect=[self.failure("gh: HTTP 503: Service Unavailable")] * 3) as call, \
+             patch.object(repo.time, "sleep"):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                repo.run("gh", "api", "graphql")
+        self.assertEqual(call.call_count, 3)
+        self.assertIn("503", caught.exception.stderr)
+
+    def test_a_real_refusal_and_a_write_are_never_retried(self):
+        for args, message in [(("gh", "api", "graphql"), "gh: API rate limit exceeded for installation (HTTP 403)"),
+                              (("gh", "api", "graphql"), "gh: Bad credentials (HTTP 401)"),
+                              (("gh", "api", "--method", "PATCH", "repos/x/issues/755"), "gh: Something went wrong while executing your query")]:
+            with self.subTest(args=args), patch.object(repo.subprocess, "run", side_effect=[self.failure(message)] * 3) as call, \
+                 patch.object(repo.time, "sleep") as sleep:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    repo.run(*args)
+            self.assertEqual(call.call_count, 1)
+            sleep.assert_not_called()
+
     def test_paginated_reads_reject_graphql_errors(self):
         pages = [{"data":{"repository":{"issues":{"nodes":[{"number":749}]}}}},
                  {"data":{"repository":{"issues":{"nodes":[{"number":750}]}}}}]
@@ -137,7 +191,9 @@ class BlockerTests(unittest.TestCase):
         self.epic = dict(number=750, title="Reliability", state="OPEN", body="",
                          labels={"nodes": []}, children=[self.child],
                          blockedBy={"nodes": [], "pageInfo": {"hasNextPage": False}})
-        self.snapshot = {"epics": [self.epic], "priority_body": "", "blocker_titles": {"55": "Roster", "12": "Reply"}}
+        self.snapshot = {"epics": [self.epic], "priority_body": "",
+                         "blocker_titles": {"55": "Roster", "12": "Reply"},
+                         "blocker_states": {"55": "OPEN", "12": "OPEN"}}
 
     def generate(self):
         return repo.generate(self.snapshot)[0]
@@ -174,17 +230,21 @@ class BlockerTests(unittest.TestCase):
 
     def test_relation_beats_body_and_private_content_never_leaves_generator(self):
         self.child["body"] = "Blocked by #12: PRIVATE reason\nClears it: Quality"
-        relation = {"number": 55, "title": "Roster", "repository": {"nameWithOwner": repo.R}}
+        relation = {"number": 55, "title": "Roster", "state": "OPEN",
+                    "repository": {"nameWithOwner": repo.R}}
         self.child["blockedBy"]["nodes"] = [relation]
         self.assertEqual([dict(number=55, title="Roster", reason="Roster", clearsIt="Quality")],
                          self.generate()["epics"][0]["blockerDetails"])
         self.child["body"] = "Blocked by #55: waiting on roster\nClears it: Quality"
         self.assertEqual("waiting on roster", self.generate()["epics"][0]["blockerDetails"][0]["reason"])
         relation.update(title="PRIVATE title", repository={"nameWithOwner": "danswett/slipgates-fleet"})
-        data, body = repo.generate(self.snapshot)
-        self.assertNotIn("PRIVATE", json.dumps(data) + body)
-        self.assertEqual(dict(number=55, title="private item", reason="private item", clearsIt="Quality"),
-                         data["epics"][0]["blockerDetails"][0])
+        for state in (None, "UNKNOWN", "OPEN", "CLOSED", "MERGED"):
+            with self.subTest(private_state=state):
+                relation["state"] = state
+                data, body = repo.generate(self.snapshot)
+                self.assertNotIn("PRIVATE", json.dumps(data) + body)
+                self.assertEqual(dict(number=55, title="private item", reason="private item", clearsIt="Quality"),
+                                 data["epics"][0]["blockerDetails"][0])
 
     def test_private_body_reference_is_redacted_and_unknown_role_is_unassigned(self):
         for reference in ("danswett/slipgates-fleet#313",
@@ -211,6 +271,75 @@ class BlockerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete blocker relations"):
             self.generate()
 
+    def test_closed_relation_blockers_do_not_block_children_or_epics(self):
+        self.child["labels"]["nodes"] = []
+        for issue in (self.child, self.epic):
+            for state in ("CLOSED", "MERGED"):
+                with self.subTest(issue=issue["number"], state=state):
+                    issue["blockedBy"]["nodes"] = [
+                        dict(number=55, title="Roster", state=state,
+                             repository={"nameWithOwner": repo.R})]
+                    epic = self.generate()["epics"][0]
+                    self.assertFalse(epic["blocked"])
+                    self.assertEqual([], epic["blockerDetails"])
+                    self.assertEqual([], epic["blockedChildren"])
+
+    def test_body_blockers_keep_only_open_references_and_their_reasons(self):
+        self.child["body"] = "Blocked by #55: finished roster\nBlocked by #12: waiting on reply"
+        for state in ("CLOSED", "MERGED"):
+            with self.subTest(state=state):
+                self.snapshot["blocker_states"]["55"] = state
+                epic = self.generate()["epics"][0]
+                expected = [dict(number=12, title="Reply", reason="waiting on reply", clearsIt="Unassigned")]
+                self.assertEqual(expected, epic["blockerDetails"])
+                self.assertEqual(expected, epic["blockedChildren"][0]["blockers"])
+                self.assertEqual([209], epic["blockers"])
+
+    def test_mixed_relation_blockers_preserve_open_reasons(self):
+        self.child["body"] = "Blocked by #55: finished roster\nBlocked by #12: waiting on reply"
+        self.child["blockedBy"]["nodes"] = [
+            dict(number=55, title="Roster", state="CLOSED", repository={"nameWithOwner": repo.R}),
+            dict(number=12, title="Reply", state="OPEN", repository={"nameWithOwner": repo.R})]
+        self.assertEqual([dict(number=12, title="Reply", reason="waiting on reply", clearsIt="Unassigned")],
+                         self.generate()["epics"][0]["blockerDetails"])
+
+    def test_all_closed_blockers_preserve_only_explicit_blocked_label(self):
+        self.child["body"] = "Blocked by #55"
+        self.snapshot["blocker_states"]["55"] = "CLOSED"
+        for relation in ([], [dict(number=55, title="Roster", state="CLOSED",
+                                  repository={"nameWithOwner": repo.R})]):
+            self.child["blockedBy"]["nodes"] = relation
+            for label in (None, "blocked", "status:blocked"):
+                with self.subTest(relation=bool(relation), label=label):
+                    self.child["labels"]["nodes"] = [{"name": label}] if label else []
+                    data = self.generate()
+                    epic = data["epics"][0]
+                    self.assertEqual(bool(label), epic["blocked"])
+                    self.assertEqual([209] if label else [], epic["blockers"])
+                    self.assertEqual([None] if label else [],
+                                     [b["number"] for b in epic["blockerDetails"]])
+                    self.assertEqual(1 if label else 0, len(data["needsBlocker"]))
+                    if label:
+                        self.assertEqual("No blocker recorded", epic["blockerDetails"][0]["title"])
+
+    def test_closed_relations_do_not_fall_back_to_open_body_references(self):
+        self.child["labels"]["nodes"] = []
+        self.child["body"] = "Blocked by #12"
+        self.child["blockedBy"]["nodes"] = [
+            dict(number=55, title="Roster", state="CLOSED", repository={"nameWithOwner": repo.R})]
+        self.assertFalse(self.generate()["epics"][0]["blocked"])
+
+    def test_unknown_blocker_states_fail_visibly(self):
+        self.child["body"] = "Blocked by #55"
+        for state in ("UNKNOWN", None):
+            self.snapshot["blocker_states"]["55"] = state
+            for relation in ([], [dict(number=55, title="Roster", state=state,
+                                      repository={"nameWithOwner": repo.R})]):
+                with self.subTest(state=state, relation=bool(relation)):
+                    self.child["blockedBy"]["nodes"] = relation
+                    with self.assertRaisesRegex(ValueError, "Unknown blocker state"):
+                        self.generate()
+
     def test_private_sub_issue_cannot_publish_its_title_or_body(self):
         self.child.update(title="PRIVATE child", body="Blocked by #55: PRIVATE reason",
                           repository={"nameWithOwner": "danswett/slipgates-fleet"})
@@ -227,12 +356,50 @@ class BlockerTests(unittest.TestCase):
         with patch.object(repo, "nodes", side_effect=[[epic]]) as nodes, \
              patch.object(repo, "batched_children", return_value={epic["number"]: [self.child]}), \
              patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
-                                                    json.dumps({"title": "Roster"})]) as run, \
-             patch.object(repo, "collect", return_value={}):
-            data = repo.read()
+                                                    json.dumps({"title": "Roster", "state": "closed"})]) as run, \
+             patch.object(repo, "collect", return_value={}) as collect:
+            data = repo.read(previous={"r": {}}, previous_at="2026-12-02T00:00:00Z")
+        collect.assert_called_once_with(run, previous={"r": {}}, previous_at="2026-12-02T00:00:00Z")
         queries = " ".join(call.args[0] for call in nodes.call_args_list)
         self.assertIn("body", queries)
-        self.assertIn("blockedBy", queries)
+        self.assertIn("nodes{number title state repository", queries)
         self.assertEqual(["repos/danswett/agent-bridge/issues/696", "repos/danswett/agent-bridge/issues/55"],
                          [call.args[2] for call in run.call_args_list])
         self.assertEqual("Roster", data["blocker_titles"]["55"])
+        self.assertEqual("CLOSED", data["blocker_states"]["55"])
+        public, body = repo.generate(data)
+        self.assertNotIn("slipgates-fleet", json.dumps(public) + body)
+        self.assertEqual("private item", public["epics"][0]["blockerDetails"][0]["title"])
+        self.child["labels"]["nodes"] = []
+        self.child["body"] = "Blocked by #55"
+        self.assertFalse(repo.generate(data)[0]["epics"][0]["blocked"])
+
+    def test_unknown_rest_blocker_states_fail_visibly(self):
+        self.child["body"] = "Blocked by #55"
+        for state in ("unknown", None):
+            with self.subTest(state=state), \
+                 patch.object(repo, "nodes", return_value=[dict(self.epic)]), \
+                 patch.object(repo, "batched_children", return_value={self.epic["number"]: [dict(self.child)]}), \
+                 patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
+                     json.dumps({"title": "Roster", "state": state})]), \
+                 patch.object(repo, "collect", return_value={}):
+                with self.assertRaisesRegex(ValueError, "Unknown blocker state"):
+                    repo.generate(repo.read())
+
+    def test_read_reuses_known_states_and_fetches_body_reference_once(self):
+        self.epic["body"] = "Blocked by #209, #55"
+        self.child["body"] = "Blocked by #55"
+        self.child["labels"]["nodes"] = []
+        self.child["state"] = "CLOSED"
+        other = dict(self.child, number=210, title="Another slice", state="OPEN")
+        epic = {k: v for k, v in self.epic.items() if k != "children"}
+        with patch.object(repo, "nodes", return_value=[epic]), \
+             patch.object(repo, "batched_children", return_value={epic["number"]: [self.child, other]}), \
+             patch.object(repo, "run", side_effect=[json.dumps({"body": ""}),
+                                                    json.dumps({"title": "Roster", "state": "open"})]) as run, \
+             patch.object(repo, "collect", return_value={}):
+            data = repo.read()
+        self.assertEqual(2, run.call_count)
+        self.assertEqual({"750": "OPEN", "209": "CLOSED", "210": "OPEN", "55": "OPEN"},
+                         data["blocker_states"])
+        self.assertEqual([55], [b["number"] for b in repo.generate(data)[0]["epics"][0]["blockerDetails"]])

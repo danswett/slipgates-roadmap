@@ -1,6 +1,38 @@
 # slipgates-roadmap
 Slipgates roadmap: epic progress, published to roadmap.slipgates.com
 
+Completion percentages and progress bars measure planned epic child slices only,
+not the repository-wide issue count. Follow-up debt is a separate tile: open
+items, items opened in the last 7 days, and oldest age in whole days. The existing
+case-insensitive `Follow-up` / `Follow-ups` title prefix identifies debt; those
+issues are excluded from planned slices even when attached to an epic. An open
+follow-up issue with a task list contributes its unchecked items (including
+rolling epic/area checklists); an unstructured issue contributes one item.
+Item ages and the rolling window use the containing issue's creation time,
+not an inferred checklist-item date. Missing debt data says Data unavailable.
+The existing batched issue totals query supplies debt fields and pages within
+the same shared request budget; no per-issue debt requests are made.
+
+Public agent-bridge epics, commits, issues and merge/throughput statistics are
+computed inside the scheduled Pages workflow, independently of any fleet VM.
+Pages refreshes at minutes 3/18/33/48; manual dispatch remains available.
+The token-free build refuses invalid/expired roadmap data instead of replacing
+the last good site with an unavailable page.
+
+Every published input has a source timestamp in `freshness.json`. The separate
+Roadmap freshness workflow runs at minutes 11/26/41/56 and after Pages, fails
+when any input is missing/invalid or older than 45 minutes, and creates,
+updates/reopens or closes one `Roadmap data stale` issue without comments.
+Tile badges use the same 45-minute threshold, including while a page stays open.
+GitHub schedules are best-effort: this removes the VM single point of failure
+for public data, not GitHub's scheduler as a shared dependency.
+
+People, cost and the counts-only export of private slipgates-fleet still come
+from the fleet producer. Its private counts cannot be replaced with this
+repository's scoped workflow token; no new credential is provisioned here.
+Old valid counts retain their original timestamp and a Stale badge, not a
+fresh zero. SRE owns producer/roster credential provisioning and watchdogs.
+
 `python tools/epic-dashboard/repo_dashboard.py` writes `dashboard.md` and `dashboard-data.json`;
 `--write` updates only agent-bridge #755's body, ignoring timestamp-only changes.
 Uses public epic labels, sub-issues, linked PRs and #696 order, then priority labels,
@@ -47,7 +79,9 @@ and `mergeDay00`-`13`. Counts are integers 0-100000000; totals must sum their bi
 An optional `prsMergedTotal` uses the same integer bounds. The merged-PR tile sums
 it with agent-bridge's public `stats` field `prsMergedTotal` (GitHub's all-time
 merged-only count), including both 24-hour counts. Without the fleet total it
-explicitly says agent-bridge only; without the public total it says Data unavailable.
+explicitly says agent-bridge only; a validated response lacking `prsMergedTotal` adds
+"fleet total absent from this public response". A present zero is included normally.
+Without the public total it says Data unavailable.
 Bins are completed UTC hours/days, oldest first. A missing, invalid, future-dated
 over one minute or over-two-hour-old file shows Fleet counts unavailable only in
 that panel. No private text or rejected payload is rendered or logged.
@@ -60,16 +94,27 @@ People counts come only from public `people-at-work.json` on `fleet-counts`,
 fetched without credentials. Exactly `schema: 1`, UTC `generatedAt`, and integer
 `builders`/`reviewers` from 0 to 1000 are accepted. Missing/invalid files, extra
 keys, times over one minute ahead or over 15 minutes old show Data unavailable.
-At view time the browser fetches both fixed public raw files without credentials
+At view time the browser fetches the three fixed public aggregate files without credentials
 or referrers, disallows redirects, and enforces 10 seconds and 64 KB per response.
 The same schema validators run in Node and the browser. Valid counts older than
 15 minutes keep their producer time with Stale; invalid, blocked or timed-out
-reads show Unavailable, never a last good value as fresh. Fleet totals in the
+reads retain values validated in this page view with Stale and their source age.
+Only a tile with no good read yet shows its fallback or Unavailable. A later valid
+read clears the failed-read Stale mark. Fleet totals in the
 merged tile use the same validated view-time response. Its public and fleet
 components have separately labeled source times and Stale badges, so a fresh
-fleet read cannot make old public HTML look current. No periodic fetch runs.
+fleet read cannot make old public HTML look current. Visible pages poll every 30 s
+without reloading: public tiles, charts and epics use `live-data/roadmap.json`;
+people, private fleet aggregates and cost use their existing public aggregate files.
+Each request has `?t=<epoch>` AND `cache: no-store`; age labels use the data's
+original timestamp, never the fetch time. Failed public reads preserve dated values.
+A carried commits or merged value (`stale_since`) keeps its Stale badge and last good
+time after a live refresh. A refresh replaces a chart, epic or blocker subtree only
+when its markup digest (`data-sum`) changed, keeping open disclosures and focus. A
+valid newer snapshot rebuilds a page that was built unavailable, without reloading.
 The CSP permits only same-origin scripts and connects only to
-https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/.
+https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/ and
+https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/.
 Freshness is checked every second and on page/visibility resume; returning from
 the back-forward cache also rereads the public files. Build validation is unchanged.
 Without JavaScript or if the module fails to load, the last built counts retain
@@ -98,3 +143,17 @@ counts share one muted note; diagnostics stay in stderr, not the unavailable pag
 The footer distinguishes excluded private epics from the public fleet counts.
 Cron refreshes every five minutes, best effort; the page shows its Pacific update time.
 SRE manages the custom domain. Validate with `pwsh -File quality/run.ps1` (Node, Python and actionlint).
+
+`Live roadmap data` accepts `repository_dispatch` type `roadmap-refresh` and
+refreshes JSON only, with a 15-minute cron backstop and no Pages deployment.
+Like the Pages build, it passes its last successful run's `roadmap-live-data`
+artifact as `--previous` (best effort), so a failed read carries the last good value
+labelled Stale. The Pages build uses `--require-data`: an unavailable build fails
+before deploy and the last good page stays live.
+Collection is read-only; a separate repo-scoped publisher updates `live-data`.
+Cross-repo event senders are NOT wired: neither source repo's workflow has an
+approved roadmap-scoped App route, and their GITHUB_TOKEN cannot dispatch to
+another repo. Chief/SRE must admit an existing installation with roadmap Contents
+write before adding push-to-main / merged-PR / closed-issue senders. No new secret
+is assumed. The 1-2 minute event target is conditional on that authorization and
+GitHub queue/CDN behavior, not an SLA. No relay endpoint is added.

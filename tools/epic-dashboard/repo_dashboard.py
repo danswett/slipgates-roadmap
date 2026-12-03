@@ -4,15 +4,17 @@ import html
 import json
 import re
 import subprocess
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from stats import collect
+from followups import is_followup
 
 R = "danswett/agent-bridge"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 FIELDS = ("number title state body repository{nameWithOwner} labels(first:100){pageInfo{hasNextPage} nodes{name}} "
-          "blockedBy(first:100){pageInfo{hasNextPage} nodes{number title repository{nameWithOwner}}}")
+          "blockedBy(first:100){pageInfo{hasNextPage} nodes{number title state repository{nameWithOwner}}}")
 PAGE = "pageInfo{hasNextPage endCursor} nodes"
 ROOT = 'repository(owner:"danswett",name:"agent-bridge")'
 REFERENCE = re.compile(r"(?:(?:https://github\.com/)?([\w.-]+/[\w.-]+)(?:/issues/|#)|#)(\d+)")
@@ -37,21 +39,29 @@ def owner_role(issue):
 
 def public_epics(epics):
     return [dict(epic, children=[c for c in epic["children"]
-                                if c.get("repository", {}).get("nameWithOwner", R) == R])
-            for epic in epics]
+                                if c.get("repository", {}).get("nameWithOwner", R) == R and not is_followup(c)])
+            for epic in epics if not is_followup(epic)]
 
 
-def blocker_details(issue, titles, labels):
+def blocker_is_open(state):
+    if state not in ("OPEN", "CLOSED", "MERGED"):
+        raise ValueError("Unknown blocker state")
+    return state == "OPEN"
+
+
+def blocker_details(issue, titles, states, labels):
     if issue["state"] != "OPEN":
         return []
     relation = issue.get("blockedBy", {"nodes": []})
     if relation.get("pageInfo", {}).get("hasNextPage"):
         raise ValueError("Incomplete blocker relations")
     declared = body_blockers(issue)
-    sources = [(b["repository"]["nameWithOwner"], b["number"], b["title"]) for b in relation["nodes"]]
-    if not sources:
+    sources = [(b["repository"]["nameWithOwner"], b["number"], b["title"]) for b in relation["nodes"]
+               if b["repository"]["nameWithOwner"] != R or blocker_is_open(b.get("state"))]
+    if not relation["nodes"]:
         sources = [(repo, number, titles[str(number)] if repo == R else "private item")
-                   for repo, number in declared]
+                   for repo, number in declared
+                   if repo != R or blocker_is_open(states.get(str(number)))]
     result = []
     for repo, number, title in sources:
         public = repo == R
@@ -64,8 +74,24 @@ def blocker_details(issue, titles, labels):
     return result
 
 
+# A GitHub hiccup (a GraphQL "Something went wrong", a 5xx, a timeout) must not become the deployed "Data unavailable" page
+# (2026-11-23 16:14Z): a read is tried up to three times, waiting 2 s then 5 s. A real refusal (401, 403, 404, rate limit) and any
+# write (--method) are never retried.
+TRANSIENT = re.compile(r"Something went wrong while executing your query|HTTP 5\d\d|timed? ?out|EOF|connection (?:reset|refused)", re.IGNORECASE)
+RETRY_WAITS = (2, 5)
+
+
 def run(*args):
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    attempt = 0
+    while True:
+        try:
+            return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        except subprocess.CalledProcessError as error:
+            transient = "--method" not in args and isinstance(error.stderr, str) and TRANSIENT.search(error.stderr)
+            if not transient or attempt >= len(RETRY_WAITS):
+                raise
+            time.sleep(RETRY_WAITS[attempt])
+            attempt += 1
 
 
 def failure_detail(error):
@@ -111,7 +137,7 @@ def batched_children(epics):
     return first_pages
 
 
-def read():
+def read(previous=None, previous_at=None):
     epics = nodes(f'query($endCursor:String){{{ROOT}{{issues(first:100,after:$endCursor,'
                   f'labels:["epic"],states:[OPEN,CLOSED]){{{PAGE}{{{FIELDS}}}}}}}}}',
                   ("repository", "issues"))
@@ -128,12 +154,18 @@ def read():
     issues = [issue for epic in epics for issue in [epic, *epic["children"]]]
     titles = {str(issue["number"]): issue["title"] for issue in issues
               if issue.get("repository", {}).get("nameWithOwner", R) == R and "title" in issue}
+    states = {str(issue["number"]): issue["state"] for issue in issues
+              if issue.get("repository", {}).get("nameWithOwner", R) == R}
     for issue in issues:
         if issue["state"] == "OPEN" and not issue["blockedBy"]["nodes"]:
             for repo, number in body_blockers(issue):
-                if repo == R and str(number) not in titles:
-                    titles[str(number)] = json.loads(run("gh", "api", f"repos/{R}/issues/{number}"))["title"]
-    return {"epics": epics, "priority_body": priority, "blocker_titles": titles, "stats": collect(run)}
+                if repo == R and (str(number) not in titles or str(number) not in states):
+                    blocker = json.loads(run("gh", "api", f"repos/{R}/issues/{number}"))
+                    titles[str(number)] = blocker["title"]
+                    state = blocker.get("state")
+                    states[str(number)] = state.upper() if isinstance(state, str) else state
+    return {"epics": epics, "priority_body": priority, "blocker_titles": titles,
+            "blocker_states": states, "stats": collect(run, previous=previous, previous_at=previous_at)}
 
 
 def generate(snapshot, now=None):
@@ -152,10 +184,12 @@ def generate(snapshot, now=None):
     rows, needs_blocker = [], []
     for index, epic in enumerate(sorted(epics, key=priority), 1):
         children, prs, buckets = epic["children"], {}, [0] * 24
-        details = blocker_details(epic, snapshot.get("blocker_titles", {}), labels(epic))
+        details = blocker_details(epic, snapshot.get("blocker_titles", {}),
+                                  snapshot.get("blocker_states", {}), labels(epic))
         blocked_children = []
         for child in children:
-            blockers = blocker_details(child, snapshot.get("blocker_titles", {}), labels(child))
+            blockers = blocker_details(child, snapshot.get("blocker_titles", {}),
+                                       snapshot.get("blocker_states", {}), labels(child))
             if blockers:
                 item = dict(number=child["number"], title=child.get("title", ""),
                             blockers=blockers, clearsIt=owner_role(child))
@@ -209,9 +243,19 @@ def main():
     parser.add_argument("--json-output", type=Path, default=Path("dashboard-data.json"))
     parser.add_argument("--body-output", type=Path, default=Path("dashboard.md"))
     parser.add_argument("--write", action="store_true", help="Update only issue #755's body")
+    parser.add_argument("--previous", type=Path, help="An earlier roadmap.json: its stats are the last good values for a failed commits/CI read")
     args = parser.parse_args()
+    previous, previous_at = None, None
+    if args.previous:
+        try:
+            earlier = json.loads(args.previous.read_text(encoding="utf-8"))
+            previous, previous_at = earlier["stats"], earlier.get("updatedAt")
+            if not isinstance(previous, dict):
+                previous = previous_at = None
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):  # RecursionError: a file nested too deep for json.loads
+            pass  # no usable earlier file: failed reads stay Data unavailable
     try:
-        data, body = generate(read())
+        data, body = generate(read(previous, previous_at))
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as error:
         reason = (str(error) if isinstance(error, ValueError) else f"Repository read failed ({type(error).__name__})" + (f": {failure_detail(error)}" if isinstance(error, subprocess.CalledProcessError) else ""))
         data, body = {"error": reason, "epics": []}, f"# Slipgates: epic dashboard\n\nData unavailable: {reason}\n"
