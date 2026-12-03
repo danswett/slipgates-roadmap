@@ -6,7 +6,7 @@ import { staleBadge } from './stale.mjs';
 import { renderPeopleCounts } from './people-at-work.mjs';
 import { renderCostTile } from './cost.mjs';
 import { renderFollowups } from './followups.mjs';
-import { renderNeedsYou } from './active-work.mjs';
+import { renderNeedsYou, renderInFlight, renderLanded, validateActiveWork } from './active-work.mjs';
 
 export const heroIntro = '<h1>Where Slipgates stands</h1><p class="lede">Progress on each epic, and how fast the work is landing. Public repository data only.</p>';
 export const clock = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2.5"/></svg>';
@@ -55,7 +55,7 @@ const skeleton = () => `<section class="hero">${heroIntro}
 <div class="hero-bar">${heroBar}</div></section>
 <div class="grid tiles" aria-label="Totals">${['Commits', 'Pull requests merged', 'Issues resolved', 'Follow-up debt'].map(title => `<div class="card"><h2>${title}</h2></div>`).join('\n')}
 <div class="card"><h2>People at work</h2><div data-live-counts="people">${renderPeopleCounts()}</div></div></div><div class="grid">${renderCostTile()}</div><div class="grid charts"></div>
-<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}${renderOrder()}${renderNeedsYou()}<ul class="epics"></ul></section><section class="card block" aria-labelledby="h-bl"></section>`;
+<section class="grid" aria-labelledby="h-ep"><h2 id="h-ep">Epics</h2>${inputBadge(null)}${renderOrder()}${renderNeedsYou()}<ul class="epics"></ul></section>${renderInFlight()}${renderLanded()}<section class="card block" aria-labelledby="h-bl"></section>`;
 export function validRoadmap(value, now = Date.now()) {
   return value && !Object.hasOwn(value, 'error') && !Object.hasOwn(value, 'unavailable') && typeof value.updatedAt === 'string' &&
     Number.isFinite(Date.parse(value.updatedAt)) && Date.parse(value.updatedAt) <= now + 60000 &&
@@ -75,15 +75,43 @@ export function updateLiveAge(root, now = Date.now()) {
   for (const node of [...(time ? [time] : []), ...root.querySelectorAll('[data-live-counts-age]')])
     if (Number.isFinite(Date.parse(node.dateTime))) node.textContent = liveAgeText(node.dateTime, now);
 }
-export function applyRoadmap(root, value, fleet) {
+const activeSnapshots = new WeakMap();
+export function setupActiveWork(root) {
+  for (const d of root.querySelectorAll('[data-active-flight] > details'))
+    d.open = globalThis.matchMedia?.('(min-width: 60rem)').matches ?? false;
+  const seed = root.querySelector('[data-active-snapshot]')?.dataset.activeSnapshot;
+  if (!seed || activeSnapshots.has(root)) return;
+  try {
+    const value = JSON.parse(seed);
+    if (!Array.isArray(value?.epics) || !value.epics.every(e => e && whole(e.number) && typeof e.title === 'string' && validEpicDetails(e)) ||
+        !(value.activeWork === null || validateActiveWork(value.activeWork))) throw new SyntaxError('Invalid active seed');
+    activeSnapshots.set(root, value);
+    refreshActiveWork(root);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    console.error('Baked active work invalid; awaiting live data.');
+  }
+}
+export function refreshActiveWork(root, value = activeSnapshots.get(root), now = Date.now()) {
+  if (!value) return;
+  activeSnapshots.set(root, value);
+  const epics = value.epics.filter(e => !e.repository || e.repository === 'danswett/agent-bridge');
+  for (const [selector, render] of [['[data-active-needs]', renderNeedsYou], ['[data-active-flight]', renderInFlight], ['[data-active-landed]', renderLanded]]) {
+    const target = root.querySelector(selector);
+    if (target) keep(target, render(value.activeWork, epics, now));
+  }
+}
+export function applyRoadmap(root, value, fleet, now = Date.now()) {
   if (!validRoadmap(value)) throw new Error('Public roadmap invalid');
   let time = root.querySelector('header .stamp time'), cards = root.querySelectorAll('.tiles .card');
-  if (!time || Date.parse(value.updatedAt) <= Date.parse(time.dateTime)) return false;
+  if (!time || Date.parse(value.updatedAt) < Date.parse(time.dateTime)) return false;
+  if (Date.parse(value.updatedAt) === Date.parse(time.dateTime)) { refreshActiveWork(root, value, now); return false; }
   if (cards.length !== 5) {
     // A page deployed without data (an unavailable build) recovers from the first valid newer snapshot.
     const hero = root.querySelector('main > .hero');
     if (cards.length || !hero) return false;
     hero.outerHTML = skeleton();
+    setupActiveWork(root);
     time.closest('.stamp').outerHTML = `<span class="stamp">${clock}<span>Updated <time datetime="${escape(time.dateTime)}"></time></span></span>`;
     time = root.querySelector('header .stamp time'); cards = root.querySelectorAll('.tiles .card');
   }
@@ -122,8 +150,7 @@ export function applyRoadmap(root, value, fleet) {
   const list = root.querySelector('.epics'); keep(list, renderEpics(epics, escape), true);
   const order = root.querySelector('[data-roadmap-order]');
   if (order) keep(order, renderOrder(value.order));
-  const needsYou = root.querySelector('[data-active-needs]');
-  if (needsYou) keep(needsYou, renderNeedsYou(value.activeWork, epics));
+  refreshActiveWork(root, value, now);
   for (const badge of list.parentElement.querySelectorAll('[data-input-generated-at]')) badge.dataset.inputGeneratedAt = at;
   const blockers = keep(root.querySelector('[aria-labelledby="h-bl"]'), renderBlockers(epics, escape));
   const needs = root.querySelector('[aria-labelledby="h-need"]'), html = renderNeedsBlocker(epics, escape);

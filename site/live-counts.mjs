@@ -2,7 +2,7 @@ import { validatePeopleCounts, renderPeopleCounts } from './people-at-work.mjs';
 import { validateFleetCounts, renderFleetCounts, renderMergedCounts } from './fleet-counts.mjs';
 import { updatePeopleFreshness } from './people-freshness.mjs';
 import { validateCost, renderCostTile } from './cost.mjs';
-import { applyRoadmap, liveAgeText, updateLiveAge } from './live-public.mjs';
+import { applyRoadmap, liveAgeText, updateLiveAge, refreshActiveWork, setupActiveWork } from './live-public.mjs';
 import { staleBadge } from './stale.mjs';
 
 const source = 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/';
@@ -101,10 +101,11 @@ export async function refreshLivePublic(root, request = globalThis.fetch) {
     applyRoadmap(root, await readBounded(response, 1048576), liveFleet.get(root));
   } catch {
     console.error('Live roadmap unavailable; retaining original source times.');
-  } finally { clearTimeout(timer); controller.abort(); }
+  } finally { clearTimeout(timer); controller.abort(); refreshActiveWork(root); }
 }
 
 if (typeof document !== 'undefined') {
+  setupActiveWork(document);
   let running = false;
   const refresh = async (preserve = false) => {
     if (running) return;
