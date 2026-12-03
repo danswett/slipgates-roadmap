@@ -1,12 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validRoadmap, applyRoadmap, updateLiveAge, digest } from './live-public.mjs';
+import { validRoadmap, applyRoadmap, updateLiveAge, digest, setupActiveWork, refreshActiveWork } from './live-public.mjs';
 import { renderCharts } from './charts.mjs';
 import { renderEpics, renderBlockers } from './epics.mjs';
 import { refreshLivePublic } from './live-counts.mjs';
 import { publishLive } from '../tools/publish-live.mjs';
 
 const value = () => ({ updatedAt: new Date().toISOString(), epics: [], stats: {} });
+test('baked active data ages even when no live snapshot has ever arrived', () => {
+  const at = '2026-12-03T19:00:00Z', html = [], snapshot = { epics: [], activeWork: { collectedAt: at,
+    open: { total: 1, truncated: false, prs: [{ number: 1, title: 'Work', isDraft: false, updatedAt: at,
+      ci: null, conflict: false, armed: false, held: false, epics: [], ownerReason: null }] },
+    landed: { since: at, total: 0, truncated: false, prs: [] }, ownerIssues: [], ownerTotal: 0, ownerTruncated: false } };
+  const next = { dataset: {}, querySelectorAll: () => [] };
+  const target = { dataset: { activeSnapshot: JSON.stringify(snapshot) }, querySelectorAll: () => [], replaceWith() {},
+    ownerDocument: { activeElement: null, createElement: () => ({ set innerHTML(v) { html.push(v); }, content: { firstElementChild: next } }) } };
+  const root = { querySelectorAll: () => [], querySelector: s => ['[data-active-snapshot]', '[data-active-flight]'].includes(s) ? target : null };
+  setupActiveWork(root); refreshActiveWork(root, undefined, Date.parse(at) + 10800000);
+  assert.ok(html.some(h => h.includes('Stalled') && h.includes('updated 3 h ago')));
+});
 test('public refresh validates before changing any tile and never uses fetch time as source time', async t => {
   const logs = []; t.mock.method(console, 'error', line => logs.push(line));
   const time = { dateTime: new Date(Date.now() - 120000).toISOString(), textContent: '' };
@@ -46,7 +58,7 @@ function page() {
   const list = el('epics', { parentElement: el() });
   Object.defineProperty(list, 'innerHTML', { set() { changed.push('epics'); } });
   const parts = { 'header .stamp time': time, '.charts': el('charts'), '.epics': list, '[aria-labelledby="h-bl"]': el('blockers'),
-    '[aria-labelledby="h-need"]': null, '[data-roadmap-order]': null, '[data-active-needs]': null, main: el('main', { insertAdjacentHTML() { changed.push('needs'); } }) };
+    '[aria-labelledby="h-need"]': null, '[data-roadmap-order]': null, '[data-active-needs]': null, '[data-active-flight]': null, '[data-active-landed]': null, main: el('main', { insertAdjacentHTML() { changed.push('needs'); } }) };
   const root = { querySelector: s => s in parts ? parts[s] : el(s), querySelectorAll: s => s === '.tiles .card' ? cards : [] };
   return { root, cards, parts, changed };
 }

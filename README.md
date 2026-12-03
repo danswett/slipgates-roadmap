@@ -75,6 +75,21 @@ A failed active read carries a validated previous activeWork with its original
 Stale time; otherwise only this panel says Data unavailable. It never blocks
 `--require-data`, hides epics or changes the generated issue dashboard body.
 
+Panel order is Needs you, epic list, In flight, then Landed today. In flight is
+collapsed on phones and initially open on wide screens; it groups PRs by ranked
+epic, then unlinked. Non-drafts and drafts updated less than 24 hours ago appear.
+Primary chips, first match: Merge conflict (CONFLICTING/DIRTY), CI red
+(FAILURE/ERROR), Armed (auto-merge enabled), CI running (PENDING/EXPECTED/no
+rollup), In review (SUCCESS). Draft and Held (hold label) are extra chips.
+Stalled means updatedAt is at least two hours old and the PR is not armed;
+updatedAt is only a proxy for activity, not proof that nobody is working.
+Within groups: conflict, red, stalled, running, review, armed, then oldest update.
+The 30-second public poll recomputes age/stalled even on an unchanged snapshot
+and preserves disclosures/focus. Landed today uses the Pacific calendar day at
+view time (not collection day), newest first, with Pacific merge times.
+An escaped, allowlisted data attribute seeds the clock from the build if live
+reads fail or lag; it contains no unrecognised clearing roles or private blocker IDs.
+
 Blockers come from GitHub's blocked-by relation first, then issue-body lines:
 ```
 Blocked by #55, #12: waiting on the roster and reply path

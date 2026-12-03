@@ -11,7 +11,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
   const data = join(dir, 'data.json'), people = join(dir, 'people.json'), requests = [], failures = [], pending = new Map();
   const raw = 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/';
   const publicUrls = [`${raw}people-at-work.json`, `${raw}fleet-counts.json`, `${raw}cost.json`, 'https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/roadmap.json'], expectedFailures = new Set();
-  let fixtureMode = 'fresh', fixtureAt, publicAt, publicCi;
+  let fixtureMode = 'fresh', fixtureAt, publicAt, publicCi, fixtureWork;
   const value = { updatedAt: new Date().toISOString(), totals: { prsMerged: 100 }, people: { builders: 3, reviewers: 2 },
     epics: [{ number: 2, title: 'Finished', closed: 3, open: 0, priority_order: 1, open_prs: 0, merged_last_24h: 4, blockers: [] },
       { number: 1, title: 'Blocked', closed: 1, open: 2, priority_order: 2, open_prs: 2, merged_last_24h: 1, blockers: [7],
@@ -27,6 +27,14 @@ test('designed roadmap renders on phone and desktop without outside requests', {
   value.epics.forEach((epic, i) => Object.assign(epic, { closed_24h: i === 0 ? 1 : 0, closed_7d: i === 0 ? 2 : 0,
     last_moved_at: i === 2 ? null : value.updatedAt, stalled: i === 1, empty: i === 2, unprioritised_open: i === 1 ? 2 : 0 }));
   value.order = { source: '#696 block', editedAt: new Date(Date.now() - 8 * 86400000).toISOString() };
+  const workPR = (number, fields = {}) => ({ number, title: `Active PR ${number}`, isDraft: false, updatedAt: value.updatedAt,
+    ci: null, conflict: false, armed: false, held: false, epics: [1], ownerReason: null, ...fields });
+  value.activeWork = { collectedAt: value.updatedAt, open: { total: 6, truncated: false, prs: [
+    workPR(40, { conflict: true, epics: [2] }), workPR(41, { ci: 'FAILURE' }), workPR(42, { armed: true, epics: [] }),
+    workPR(43, { isDraft: true, held: true }), workPR(44, { ci: 'SUCCESS', updatedAt: new Date(Date.now() - 7200000).toISOString() }),
+    workPR(45, { title: 'W'.repeat(300), ownerReason: 'Owner decision' })] },
+    landed: { since: value.updatedAt, total: 1, truncated: false, prs: [{ number: 39, title: 'Landed work', mergedAt: value.updatedAt, epics: [2] }] },
+    ownerIssues: [], ownerTotal: 0, ownerTruncated: false };
   fixtureAt = value.updatedAt;
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
@@ -55,7 +63,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
         assert.ok(publicUrls.includes(request.url.split('?')[0])); assert.match(request.url, /\?t=\d+$/); assert.ok(!Object.keys(request.headers).some(key => /^(authorization|cookie)$/i.test(key)));
         if (fixtureMode === 'blocked') { expectedFailures.add(networkId); void send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); }
         else {
-          const sample = request.url.includes('/live-data/') ? { ...value, updatedAt: publicAt ?? value.updatedAt, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], commits: { total: publicAt ? 999 : 456 }, ...(publicCi ? { ci: { median_minutes: publicCi } } : {}) } } }
+          const sample = request.url.includes('/live-data/') ? { ...value, activeWork: fixtureWork, updatedAt: publicAt ?? value.updatedAt, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], commits: { total: publicAt ? 999 : 456 }, ...(publicCi ? { ci: { median_minutes: publicCi } } : {}) } } }
             : request.url.includes('/cost.json') ? { schema: 1, generatedAt: fixtureAt.replace(/\.\d{3}Z$/, 'Z'), day: value.updatedAt.slice(0, 10),
               units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null, roles: {},
               series: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.parse(value.updatedAt.slice(0, 10)) - (6 - i) * 86400000).toISOString().slice(0, 10), units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null })) }
@@ -74,7 +82,8 @@ test('designed roadmap renders on phone and desktop without outside requests', {
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
     for (const width of [390, 820, 1180, 1376]) for (const state of ['fresh', 'partial', 'missing', 'stale']) {
       fixtureMode = state === 'partial' || state === 'stale' ? 'blocked' : 'fresh';
-      writeFileSync(data, JSON.stringify(state === 'missing' ? { error: 'Repository read failed' } : { ...value, ...(state === 'partial' ? { people: undefined, totals: undefined, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], prsMergedTotal: undefined, merges: { last_24_hours: 17 }, pull_requests: undefined, ci: undefined } } } : {}), ...(state === 'stale' ? { updatedAt: new Date(Date.now() - 3600000).toISOString() } : {}) }));
+      fixtureWork = state === 'partial' ? undefined : value.activeWork;
+      writeFileSync(data, JSON.stringify(state === 'missing' ? { error: 'Repository read failed' } : { ...value, activeWork: fixtureWork, ...(state === 'partial' ? { people: undefined, totals: undefined, stats: { 'danswett/agent-bridge': { ...value.stats['danswett/agent-bridge'], prsMergedTotal: undefined, merges: { last_24_hours: 17 }, pull_requests: undefined, ci: undefined } } } : {}), ...(state === 'stale' ? { updatedAt: new Date(Date.now() - 3600000).toISOString() } : {}) }));
       writeFileSync(people, JSON.stringify(state === 'fresh' ? { schema: 1, generatedAt: value.updatedAt, builders: 3, reviewers: 2 } : null));
       const build = spawnSync(process.execPath, ['site/build.mjs', data, out, join(dir, 'missing-fleet'), people], { encoding: 'utf8' }); assert.equal(build.status, 0, build.stderr);
       await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -90,6 +99,19 @@ test('designed roadmap renders on phone and desktop without outside requests', {
       assert.match(view.header, /Slipgates.*Roadmap/); assert.equal(view.overflow, false); assert.equal(view.targets, true);
       assert.ok(view.fonts.includes('Slipgates Sans')); assert.equal(view.motion, true); assert.match(view.text, /slipgates-fleet \(private repo, counts only\)/);
       if (state === 'fresh' || state === 'partial') {
+        assert.equal(await evaluate("document.querySelector('[data-active-flight] details').open"), width >= 960);
+        if (state === 'fresh') {
+          for (const label of ['Merge conflict', 'CI red', 'Armed', 'CI running', 'In review', 'Draft', 'Held', 'Stalled', 'Landed work']) assert.ok(view.text.includes(label));
+          assert.equal(await evaluate("(() => { const a = document.querySelector('.flight a[href$=\"/45\"]'); return getComputedStyle(a).webkitLineClamp === '2' && a.clientHeight <= 48; })()"), true);
+          if (width === 390) {
+            await evaluate(`globalThis.workSnapshot = ${JSON.stringify(value)}; document.querySelector('[data-active-flight] details').open = true; document.querySelector('[data-active-flight] summary').focus(); import('./live-public.mjs').then(m => m.applyRoadmap(document, workSnapshot, undefined, ${Date.parse(value.updatedAt) + 10800000}))`);
+            assert.equal(await evaluate("document.querySelector('[data-active-flight] details').open && document.activeElement === document.querySelector('[data-active-flight] summary') && [...document.querySelectorAll('.flight .work-chip')].filter(e => e.textContent === 'Stalled').length === 5"), true);
+            await evaluate("import('./live-public.mjs').then(m => m.applyRoadmap(document, {...workSnapshot, activeWork: {...workSnapshot.activeWork, open:{total:0,truncated:false,prs:[]},landed:{since:workSnapshot.updatedAt,total:0,truncated:false,prs:[]}}}))");
+            assert.match(await evaluate("document.querySelector('[data-active-flight]').textContent"), /Nothing in flight/);
+            assert.match(await evaluate("document.querySelector('[data-active-landed]').textContent"), /Nothing has landed yet today/);
+            await evaluate("import('./live-public.mjs').then(m => m.applyRoadmap(document, workSnapshot)); document.querySelector('[data-active-flight] details').open = false; document.activeElement.blur()");
+          }
+        } else assert.match(await evaluate("document.querySelector('[data-active-flight]').textContent"), /Data unavailable/);
         assert.equal(view.title, 'Where Slipgates stands'); assert.equal(view.tiles, 5); assert.equal(view.epics.length, 3);
         assert.match(view.text, /365open follow-up items.*300 opened in the last 7 days; oldest 19 days/);
         const blockers = await evaluate(`(() => { const card = document.querySelector('[aria-labelledby="h-bl"]'); return card && { title: card.querySelector('h2').textContent, text: card.textContent, rows: card.querySelectorAll('li').length, glyphs: card.querySelectorAll('svg[aria-hidden="true"]').length, clipped: [...card.querySelectorAll('a,p')].some(e => e.scrollWidth > e.clientWidth + 1), color: getComputedStyle(card.querySelector('svg')).color, amber: getComputedStyle(document.querySelector('.blk summary svg')).color }; })()`);
@@ -200,7 +222,7 @@ test('designed roadmap renders on phone and desktop without outside requests', {
           await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
           await liveReady();
           await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: injected.identifier });
-          await evaluate("document.querySelectorAll('.charts details').forEach(e => e.open = true)");
+          await evaluate("document.querySelectorAll('.charts details, [data-active-flight] details').forEach(e => e.open = true)");
           assert.equal(await evaluate("document.documentElement.scrollWidth > innerWidth"), false);
           assert.equal(await evaluate("[...document.querySelectorAll('.charts summary')].every(e => e.getBoundingClientRect().height >= 44)"), true);
           assert.equal(await evaluate("[...document.querySelectorAll('.charts .line,.charts .bars i')].every(e => getComputedStyle(e).animationName === 'none')"), true);
@@ -218,13 +240,14 @@ test('designed roadmap renders on phone and desktop without outside requests', {
               const background = element => { const chain = []; for (let e = element; e; e = e.parentElement) chain.unshift(e); return chain.reduce((bg, e) => over(rgba(getComputedStyle(e).backgroundColor), bg), [255, 255, 255]); };
               const luminance = rgb => rgb.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
               const ratio = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
-              const text = [...document.querySelectorAll('.stamp,.lede,.lbl,.card h2,.sub,.none,.epic h3,.epic .id,.meta,.blk summary,.blk .more,.blk-list .by,.blk-list .who,.need p,.need h2,footer,.axis-l,.charts th,.charts td,.charts caption,.metrics h3')]
+              const text = [...document.querySelectorAll('.stamp,.lede,.lbl,.card h2,.sub,.none,.epic h3,.epic .id,.meta,.blk summary,.blk .more,.blk-list .by,.blk-list .who,.need p,.need h2,footer,.axis-l,.charts th,.charts td,.charts caption,.metrics h3,.work-chip,.active-work summary')]
                 .filter(e => e.getClientRects().length && e.textContent.trim()).map(e => { const bg = background(e); return { label: e.className || e.tagName, ratio: ratio(over(rgba(getComputedStyle(e).color), bg), bg) }; });
               const bars = [...document.querySelectorAll('.bars i')].map(e => ({ label: 'daily bar', ratio: ratio(background(e), background(e.parentElement)) }));
               const progress = [...document.querySelectorAll('.bar i')].flatMap(e => { const style = getComputedStyle(e), bg = background(e.parentElement); return (style.backgroundImage.match(/(?:color|rgba?)\\([^)]*\\)/g) ?? [style.backgroundColor]).map(color => ({ label: 'progress fill', ratio: ratio(over(rgba(color), bg), bg) })); });
               const focused = document.activeElement, focusStyle = getComputedStyle(focused), bg = background(focused);
               const focus = { width: focusStyle.outlineWidth, style: focusStyle.outlineStyle, ratio: ratio(over(rgba(focusStyle.outlineColor), bg), bg) };
               const borders = [...document.querySelectorAll('.card,.need')].map(e => ({ label: e.className, ratio: ratio(over(rgba(getComputedStyle(e).borderTopColor), background(e)), background(e)) }));
+              progress.push(...[...document.querySelectorAll('.work-chip')].filter(e => e.getClientRects().length).map(e => ({ label: 'status chip', ratio: ratio(over(rgba(getComputedStyle(e).borderTopColor), background(e)), background(e)) })));
               return { text, bars, progress, focus, borders, motion: [...document.querySelectorAll('.bar i,.bars i,.spark .line')].every(e => getComputedStyle(e).animationName === 'none') && getComputedStyle(document.querySelector('.blk .chev')).transitionDuration === '0s' };
             })()`);
             for (const item of contrast.text) assert.ok(item.ratio >= (more ? 7 : 4.5), `${width}-${mode}: ${item.label} text contrast ${item.ratio}`);
