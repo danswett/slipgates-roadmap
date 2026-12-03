@@ -1,0 +1,64 @@
+name: Live roadmap data
+on:
+  repository_dispatch:
+    types: [roadmap-refresh]
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: roadmap-live-data
+  cancel-in-progress: false
+jobs:
+  data:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Like the Pages collector: the last good live data (this workflow's newest successful run on main) supplies --previous,
+      # so a failed commits, CI or merge-count read keeps its last good value labelled Stale instead of Data unavailable.
+      # Best effort: with no artifact (first run, expired, failed run) the collector runs without it.
+      - name: Fetch the last good live data
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p previous
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/live-data.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [ -n "$run_id" ]; then gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name roadmap-live-data --dir previous; fi
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f previous/roadmap.json ]; then set -- --previous previous/roadmap.json; else set --; fi
+          python tools/epic-dashboard/repo_dashboard.py --json-output roadmap.json --body-output "$RUNNER_TEMP/unused.md" "$@"
+          python -c "import json; from pathlib import Path; from datetime import datetime, timezone; p=Path('roadmap.json'); d=json.loads(p.read_text()); assert 'error' not in d and isinstance(d.get('stats'),dict); d['updatedAt']=datetime.now(timezone.utc).isoformat(); p.write_text(json.dumps(d))"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: roadmap-live-data
+          path: roadmap.json
+          retention-days: 1
+  publish:
+    needs: data
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: roadmap-live-data
+          path: data
+      - run: node tools/publish-live.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

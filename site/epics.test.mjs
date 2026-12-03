@@ -57,7 +57,7 @@ const blockedEpic = (children, details = children.flatMap(c => c.blockers)) => e
   { blockers: children.map(c => c.number), blocked: true, blockedChildren: children, blockerDetails: details });
 
 const summary = (html) => {
-  const card = html.match(/<section class="card block" aria-labelledby="h-bl">([\s\S]*?)<\/section>/);
+  const card = html.match(/<section class="card block" aria-labelledby="h-bl"[^>]*>([\s\S]*?)<\/section>/);
   assert.ok(card, 'standalone Blockers card is present');
   return card[1];
 };

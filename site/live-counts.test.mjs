@@ -14,12 +14,27 @@ function page(merged) {
     querySelectorAll: () => [] };
 }
 const request = (input = people()) => async (url) =>
-  new Response(url.endsWith('people-at-work.json') ? JSON.stringify(input) : JSON.stringify(fleet()));
+  new Response(new URL(url).pathname.endsWith('people-at-work.json') ? JSON.stringify(input) : JSON.stringify(fleet()));
+
+test('cost polling keeps its recovery target after failure and validates the next public file', async t => {
+  t.mock.method(console, 'error', () => {});
+  const root = page(), target = { innerHTML: '', dataset: {} }, select = root.querySelector;
+  root.querySelector = selector => selector === '[aria-labelledby="h-cost"]' ? { parentElement: target } : select(selector);
+  await refreshLiveCounts(root, async () => { throw new Error('blocked'); });
+  assert.match(target.innerHTML, /id="h-cost"/);
+  const day = new Date().toISOString().slice(0, 10), generatedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const cost = { schema: 1, generatedAt, day, units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null, roles: {},
+    series: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.parse(day) - (6 - i) * 86400000).toISOString().slice(0, 10),
+      units: 1, merges: 1, unitsPerMerge: 1, coordinationSharePct: null })) };
+  await refreshLiveCounts(root, async url => url.includes('/cost.json') ? new Response(JSON.stringify(cost)) : request()(url));
+  assert.equal(target.dataset.liveState, 'ready'); assert.equal(target.dataset.costGeneratedAt, generatedAt);
+  assert.match(target.innerHTML, /Cost per merge/);
+});
 
 test('view-time reads use only the two public paths with no credentials or redirects', async () => {
   const root = page(), calls = [];
   await refreshLiveCounts(root, async (url, options) => {
-    calls.push(url);
+    calls.push(url.split('?')[0]); assert.match(url, /\?t=\d+$/);
     assert.equal(options.credentials, 'omit'); assert.equal(options.redirect, 'error');
     assert.equal(options.referrerPolicy, 'no-referrer'); assert.equal(options.cache, 'no-store');
     assert.equal(options.headers, undefined); assert.ok(options.signal instanceof AbortSignal);
@@ -52,11 +67,16 @@ test('persisted pageshow rereads both public files but an ordinary pageshow does
     ? Object.defineProperty(globalThis, key, descriptor) : Reflect.deleteProperty(globalThis, key)));
   globalThis.document = root;
   globalThis.addEventListener = (name, listener) => listeners.set(name, listener);
-  t.mock.method(globalThis, 'setInterval', () => 0);
-  t.mock.method(globalThis, 'fetch', async (url) => { calls.push(url); return request()(url); });
+  const intervals = [];
+  t.mock.method(globalThis, 'setInterval', (callback, delay) => { intervals.push({ callback, delay }); return 0; });
+  t.mock.method(globalThis, 'fetch', async (url) => { calls.push(url.split('?')[0]); return request()(url); });
   await import('./live-counts.mjs?persisted-pageshow-test');
   await new Promise(setImmediate);
   assert.ok(Object.values(root.targets).every(target => target.dataset.liveState === 'ready'));
+  calls.length = 0;
+  await intervals.find(timer => timer.delay === 30000).callback();
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 2, 'the visible page rereads public aggregates every thirty seconds');
   calls.length = 0;
   listeners.get('pageshow')({ persisted: false });
   assert.deepEqual(calls, []);
@@ -76,7 +96,7 @@ test('blocked fleet rereads reset baked merged totals to public-only and show fl
   const reload = page({ dataset: merged.dataset, innerHTML: baked });
   const target = reload.querySelector('[data-live-merged]');
   await refreshLiveCounts(reload, async url => {
-    if (url.endsWith('fleet-counts.json')) throw new Error('blocked');
+    if (new URL(url).pathname.endsWith('fleet-counts.json')) throw new Error('blocked');
     return request()(url);
   });
   assert.match(target.innerHTML, /class="stat num">100<\/div>/);
@@ -94,7 +114,7 @@ test('invalid, blocked and oversized data cannot retain a last good value or lea
   for (const body of ['{', JSON.stringify({ ...people(), privateName: marker }),
     JSON.stringify({ ...people(), builders: marker }), valid.padEnd(65537, ' ')]) {
     const root = page();
-    await refreshLiveCounts(root, async (url) => new Response(url.endsWith('people-at-work.json') ? body : JSON.stringify(fleet())));
+    await refreshLiveCounts(root, async (url) => new Response(new URL(url).pathname.endsWith('people-at-work.json') ? body : JSON.stringify(fleet())));
     assert.match(root.targets.people.innerHTML, /Unavailable/);
     assert.doesNotMatch(root.targets.people.innerHTML, /LAST_GOOD_VALUE|PRIVATE_VIEW_CANARY/);
     assert.match(root.targets.fleet.innerHTML, /commits: 12345/);
@@ -103,7 +123,7 @@ test('invalid, blocked and oversized data cannot retain a last good value or lea
   await refreshLiveCounts(root, async () => { throw new Error(marker); });
   for (const target of Object.values(root.targets)) assert.match(target.innerHTML, /unavailable/i);
   assert.ok(!logs.join('').includes(marker));
-  await refreshLiveCounts(root, async (url) => new Response(url.endsWith('people-at-work.json') ? valid.padEnd(65536, ' ') : JSON.stringify(fleet())));
+  await refreshLiveCounts(root, async (url) => new Response(new URL(url).pathname.endsWith('people-at-work.json') ? valid.padEnd(65536, ' ') : JSON.stringify(fleet())));
   assert.match(root.targets.people.innerHTML, />7<\/div>/, 'the 64 KB boundary is inclusive');
 });
 
@@ -125,7 +145,7 @@ test('a late response from before page resume cannot replace the newer unavailab
   t.mock.method(console, 'error', () => {});
   const root = page(), replies = [];
   const old = refreshLiveCounts(root, (url) => new Promise(resolve => replies.push(() => resolve(
-    new Response(JSON.stringify(url.endsWith('people-at-work.json') ? people() : fleet()))))));
+    new Response(JSON.stringify(new URL(url).pathname.endsWith('people-at-work.json') ? people() : fleet()))))));
   await refreshLiveCounts(root, async () => { throw new Error('blocked'); });
   replies.forEach(reply => reply()); await old;
   for (const target of Object.values(root.targets)) assert.match(target.innerHTML, /unavailable/i);

@@ -99,9 +99,18 @@ The same schema validators run in Node and the browser. Valid counts older than
 reads show Unavailable, never a last good value as fresh. Fleet totals in the
 merged tile use the same validated view-time response. Its public and fleet
 components have separately labeled source times and Stale badges, so a fresh
-fleet read cannot make old public HTML look current. No periodic fetch runs.
+fleet read cannot make old public HTML look current. Visible pages poll every 30 s
+without reloading: public tiles, charts and epics use `live-data/roadmap.json`;
+people, private fleet aggregates and cost use their existing public aggregate files.
+Each request has `?t=<epoch>` AND `cache: no-store`; age labels use the data's
+original timestamp, never the fetch time. Failed public reads preserve dated values.
+A carried commits or merged value (`stale_since`) keeps its Stale badge and last good
+time after a live refresh. A refresh replaces a chart, epic or blocker subtree only
+when its markup digest (`data-sum`) changed, keeping open disclosures and focus. A
+valid newer snapshot rebuilds a page that was built unavailable, without reloading.
 The CSP permits only same-origin scripts and connects only to
-https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/.
+https://raw.githubusercontent.com/danswett/slipgates-roadmap/fleet-counts/ and
+https://raw.githubusercontent.com/danswett/slipgates-roadmap/live-data/.
 Freshness is checked every second and on page/visibility resume; returning from
 the back-forward cache also rereads the public files. Build validation is unchanged.
 Without JavaScript or if the module fails to load, the last built counts retain
@@ -130,3 +139,17 @@ counts share one muted note; diagnostics stay in stderr, not the unavailable pag
 The footer distinguishes excluded private epics from the public fleet counts.
 Cron refreshes every five minutes, best effort; the page shows its Pacific update time.
 SRE manages the custom domain. Validate with `pwsh -File quality/run.ps1` (Node, Python and actionlint).
+
+`Live roadmap data` accepts `repository_dispatch` type `roadmap-refresh` and
+refreshes JSON only, with a 15-minute cron backstop and no Pages deployment.
+Like the Pages build, it passes its last successful run's `roadmap-live-data`
+artifact as `--previous` (best effort), so a failed read carries the last good value
+labelled Stale. The Pages build uses `--require-data`: an unavailable build fails
+before deploy and the last good page stays live.
+Collection is read-only; a separate repo-scoped publisher updates `live-data`.
+Cross-repo event senders are NOT wired: neither source repo's workflow has an
+approved roadmap-scoped App route, and their GITHUB_TOKEN cannot dispatch to
+another repo. Chief/SRE must admit an existing installation with roadmap Contents
+write before adding push-to-main / merged-PR / closed-issue senders. No new secret
+is assumed. The 1-2 minute event target is conditional on that authorization and
+GitHub queue/CDN behavior, not an SLA. No relay endpoint is added.
