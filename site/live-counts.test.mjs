@@ -29,6 +29,11 @@ test('cost polling keeps its recovery target after failure and validates the nex
   await refreshLiveCounts(root, async url => url.includes('/cost.json') ? new Response(JSON.stringify(cost)) : request()(url));
   assert.equal(target.dataset.liveState, 'ready'); assert.equal(target.dataset.costGeneratedAt, generatedAt);
   assert.match(target.innerHTML, /Cost per merge/);
+  const copilot = { calls: 9, units: 3, unitsPerMerge: 3, aiCredits: null, aiCreditsPerMerge: null, complete: false,
+    vmsReporting: 2, incompleteVms: 1, byRole: { Other: { calls: 9, units: 3, unitsPerMerge: 3, aiCredits: null, aiCreditsPerMerge: null } } };
+  const withCopilot = { ...cost, units: 0, unitsPerMerge: 0, copilot, series: cost.series.map((d, i) => i === 6 ? { ...d, units: 0, unitsPerMerge: 0, copilot } : d) };
+  await refreshLiveCounts(root, async url => url.includes('/cost.json') ? new Response(JSON.stringify(withCopilot)) : request()(url));
+  assert.match(target.innerHTML, />3<small>units per merge today/); assert.match(target.innerHTML, /partial: 2 of 3 VMs reporting/);
 });
 
 test('view-time reads use only the two public paths with no credentials or redirects', async () => {
