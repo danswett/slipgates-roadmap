@@ -127,12 +127,12 @@ test('the page builds with the tile from data/cost.json and without it', () => {
   assert.doesNotMatch(build({ ...fresh, host: 'SECRET-HOST' }), /SECRET-HOST/);
 });
 
-// Stacked bars: each day's bar is split by role (Lead, Chief, Builder, Reviewer, Other), one fixed colour per role.
+// Stacked bars keep one fixed colour per role.
 const withRoles = (d, split = { Lead: 0.5, Chief: 0.2, Builder: 0.2, Reviewer: 0.1, Other: 0 }) => ({ ...d,
   roles: Object.fromEntries(Object.entries(split).map(([name, share]) => [name, { units: Math.round(d.units * share),
     unitsPerMerge: Math.round(Math.round(d.units * share) / d.merges * 10) / 10 }])) });
 const stacked = (over = {}) => sample({ series: Array.from({ length: 7 }, (_, n) => withRoles(day(n))), ...over });
-const ROLE_CLASS = { Lead: 'role-lead', Chief: 'role-chief', Builder: 'role-builder', Reviewer: 'role-reviewer', Other: 'role-other' };
+const ROLE_CLASS = { Lead: 'role-lead', Chief: 'role-chief', Builder: 'role-builder', Reviewer: 'role-reviewer', Owner: 'role-owner', Unattributed: 'role-unattributed' };
 
 test('a series day may carry per-role numbers; bad ones are rejected', () => {
   assert.ok(validateCost(stacked(), NOW));
@@ -149,7 +149,7 @@ test('each day is a stack of role segments in a fixed order with one colour clas
   const bars = html.match(/<g class="cost-day[^"]*"[\s\S]*?<\/g>/g);
   assert.equal(bars.length, 7);
   const order = [...bars[6].matchAll(/class="cost-seg (role-\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(order, ['role-builder', 'role-reviewer', 'role-chief', 'role-lead']);  // bottom to top; Other is 0 so it draws nothing
+  assert.deepEqual(order, ['role-builder', 'role-reviewer', 'role-chief', 'role-lead']);
   for (const cls of Object.values(ROLE_CLASS)) assert.match(html, new RegExp(`<span class="swatch ${cls}"`));
   assert.match(html, /cost-target/);  // the dashed target line stays
 });
@@ -161,7 +161,7 @@ test('the legend names every role and the table fallback has per-role numbers fo
   const table = html.match(/<caption>Units per merge, last 7 days[\s\S]*?<\/table>/)[0];
   for (const role of Object.keys(ROLE_CLASS)) assert.match(table, new RegExp(`<th scope="col">${role}</th>`));
   const row = table.match(/<tr><td>2026-11-23<\/td>[\s\S]*?<\/tr>/)[0];
-  assert.equal((row.match(/<td>/g) ?? []).length, 7);  // date, total, five roles
+  assert.equal((row.match(/<td>/g) ?? []).length, 8);  // date, total, six roles
   assert.match(row, /<td>150.8<\/td>/);  // Lead 50% of 301.5
 });
 
@@ -182,7 +182,7 @@ test('role colours are fixed tokens that pass 3:1 against the card in light and 
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   const dark = tokens.slice(tokens.indexOf('prefers-color-scheme: dark'));
   const pick = (src, name) => src.match(new RegExp(`--ab-${name}:\\s*(#[0-9A-Fa-f]{6})`))[1];
-  const tokenOf = { 'role-builder': 'bridge', 'role-reviewer': 'active', 'role-chief': 'external', 'role-lead': 'needs', 'role-other': 'neutral' };
+  const tokenOf = { 'role-builder': 'bridge', 'role-reviewer': 'active', 'role-chief': 'external', 'role-lead': 'needs', 'role-owner': 'agent', 'role-unattributed': 'neutral' };
   const seen = new Set();
   for (const [cls, token] of Object.entries(tokenOf)) {
     assert.match(css, new RegExp(`\\.${cls}[^{]*\\{[^}]*var\\(--ab-${token}\\)`), cls);
@@ -190,6 +190,7 @@ test('role colours are fixed tokens that pass 3:1 against the card in light and 
     assert.ok(ratio(pick(tokens, token), pick(tokens, 'card')) >= 3, `${cls} light`);
     assert.ok(ratio(pick(dark, token), pick(dark, 'card')) >= 3, `${cls} dark`);
   }
+  for (const theme of [tokens, dark]) assert.equal(new Set(Object.values(tokenOf).map((token) => pick(theme, token))).size, 6);
 });
 
 // Real cost.json from the fleet-counts branch after the Copilot producer shipped: legacy units are 0, a copilot object carries the usage.
@@ -214,7 +215,7 @@ test('a complete Copilot file has no partial note, and the headline never hides 
   assert.match(renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW), /246.9/);
 });
 
-test('Copilot byRole splits the roles only when it has roles other than Other', () => {
+test('Copilot byRole shows the roster roles and coordination share', () => {
   const byRole = { Builder: { ...REAL.copilot.byRole.Other, units: 1000, unitsPerMerge: 5.7, calls: 10 },
     Lead: { ...REAL.copilot.byRole.Other, units: 500, unitsPerMerge: 2.8, calls: 5 } };
   const split = renderCostTile(validateCost(realWith({ ...REAL.copilot, byRole }), REAL_NOW), REAL_NOW);
@@ -253,37 +254,40 @@ test('the page builds from the real Copilot-bearing file and shows the number', 
 const classesOf = (g) => [...g.matchAll(/class="cost-seg (role-\w+)"/g)].map((m) => m[1]);
 const freshReal = () => ({ ...REAL, generatedAt: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') });
 
-test('an Other-only Copilot day is drawn gray as Other, never as Builder, with plain copy and an Other row', () => {
+test('an older unattributed Copilot day is gray, labelled and never drawn as Builder', () => {
   const html = renderCostTile(validateCost(REAL, REAL_NOW), REAL_NOW);
   const today = html.match(/<g class="cost-day today"[\s\S]*?<\/g>/)[0];
-  assert.deepEqual(classesOf(today), ['role-other']);
+  assert.deepEqual(classesOf(today), ['role-unattributed']);
   assert.doesNotMatch(html, /class="cost-bar today"/);
   assert.match(html, /<p class="sub">Copilot usage units per merged PR \(both repos\)<\/p>/);
   assert.match(html, /Role split not available yet/);
   assert.doesNotMatch(html, /coordination/);
-  assert.match(html, /<th scope="row">Other<\/th><td>246.9<\/td><td>43457<\/td>/);
+  assert.match(html, /<th scope="row">Unattributed<\/th><td>246.9<\/td><td>43457<\/td>/);
   assert.doesNotMatch(html, /<th scope="row">(Builder|Lead|Chief|Reviewer)<\/th>/);
-  assert.match(html, /<span class="swatch role-other"/);
+  assert.match(html, /<span class="swatch role-unattributed"/);
+  assert.match(html, /Unattributed: sessions the roster could not attribute/);
+  assert.doesNotMatch(html, /Other/);
   assert.match(html, /partial: 4 of 5 VMs reporting/);
 });
 
 test('a Copilot day with several roles draws each role colour and the coordination share', () => {
   const r = (units) => ({ ...REAL.copilot.byRole.Other, units, unitsPerMerge: Math.round(units / 176 * 10) / 10 });
-  const byRole = { Builder: r(17600), Reviewer: r(8800), Chief: r(4400), Lead: r(8800), Other: r(3857) };
+  const byRole = { Builder: r(17600), Reviewer: r(8800), Chief: r(4400), Lead: r(8800), Owner: r(2000), Unattributed: r(1857) };
   const cp = { ...REAL.copilot, byRole };
   const html = renderCostTile(validateCost(realWith(cp), REAL_NOW), REAL_NOW);
   const today = html.match(/<g class="cost-day today"[\s\S]*?<\/g>/)[0];
-  assert.deepEqual(classesOf(today), ['role-builder', 'role-reviewer', 'role-chief', 'role-lead', 'role-other']);
+  assert.deepEqual(classesOf(today), ['role-builder', 'role-reviewer', 'role-chief', 'role-lead', 'role-owner', 'role-unattributed']);
   for (const role of Object.keys(ROLE_CLASS)) assert.match(html, new RegExp(`<th scope="row">${role}</th><td>[\\d.]+</td><td>\\d+</td>`));
   assert.match(html, /30.4% of Copilot units/);
   assert.doesNotMatch(html, /Role split not available yet/);
+  assert.doesNotMatch(html, /Other/);
 });
 
-test('no legacy wording appears in any tile state', () => {
+test('no legacy jargon or Other label appears in any tile state', () => {
   const zero = sample({ units: 0, merges: 88, unitsPerMerge: 0, roles: {}, coordinationSharePct: null });
   for (const [cost, now] of [[sample(), NOW], [stacked(), NOW], [zero, NOW], [REAL, REAL_NOW], [sample(), NOW + 4 * 3600000]])
-    assert.doesNotMatch(renderCostTile(validateCost(cost, now), now), /legacy/i);
-  assert.doesNotMatch(build(freshReal()), /legacy/i);
+    assert.doesNotMatch(renderCostTile(validateCost(cost, now), now), /legacy|\bOther\b/i);
+  assert.doesNotMatch(build(freshReal()), /legacy|\bOther\b/i);
 });
 
 test('an unsplit total bar is neutral gray, not the Builder colour', () => {
@@ -291,10 +295,33 @@ test('an unsplit total bar is neutral gray, not the Builder colour', () => {
   assert.match(css, /\.cost-bar\{fill:var\(--ab-neutral\)\}/);
   assert.doesNotMatch(css.match(/\.cost-bar[^}]*\}/g).join(''), /--ab-bridge/);
 });
-test('legacy-source Other-only roles also say the role split is not available', () => {
-  const only = { Other: { units: 1200, unitsPerMerge: 300 } };
+test('older-source unattributed roles also say the role split is not available', () => {
+  const only = { Other: { units: 600, unitsPerMerge: 150 }, Unattributed: { units: 600, unitsPerMerge: 150 } };
   const html = renderCostTile(validateCost(sample({ roles: only, coordinationSharePct: 0 }), NOW), NOW);
   assert.match(html, /Role split not available yet/);
   assert.doesNotMatch(html, /coordination/);
-  assert.match(html, /<th scope="row">Other<\/th><td>300<\/td><td>1200<\/td>/);
+  assert.match(html, /<th scope="row">Unattributed<\/th><td>300<\/td><td>1200<\/td>/);
+  assert.doesNotMatch(html, /Other/);
+});
+
+test('zero-unit roster roles do not claim a split for unattributed usage', () => {
+  for (const name of ['Other', 'Unattributed']) {
+    const byRole = { [name]: REAL.copilot.byRole.Other, Builder: { ...REAL.copilot.byRole.Other, calls: 0, units: 0, unitsPerMerge: 0 } };
+    const html = renderCostTile(validateCost(realWith({ ...REAL.copilot, byRole }), REAL_NOW), REAL_NOW);
+    assert.match(html, /Role split not available yet/);
+    assert.match(html, /Unattributed: sessions the roster could not attribute/);
+    assert.doesNotMatch(html, /Other|coordination|<th scope="row">Builder/);
+  }
+});
+
+test('Owner and mixed attribution buckets work with older-source rows and daily stacks', () => {
+  const roles = { Owner: { units: 400, unitsPerMerge: 100 }, Other: { units: 400, unitsPerMerge: null },
+    Unattributed: { units: 400, unitsPerMerge: 100 } };
+  const series = sample().series.map((d) => withRoles(d, { Owner: 0.5, Other: 0.25, Unattributed: 0.25 }));
+  const cost = sample({ roles, series }), html = renderCostTile(validateCost(cost, NOW), NOW);
+  assert.match(html, /<th scope="row">Owner<\/th><td>100<\/td><td>400<\/td>/);
+  assert.match(html, /<th scope="row">Unattributed<\/th><td>Data unavailable<\/td><td>800<\/td>/);
+  assert.deepEqual(classesOf(html.match(/<g class="cost-day today"[\s\S]*?<\/g>/)[0]), ['role-owner', 'role-unattributed']);
+  assert.doesNotMatch(html, /Other/);
+  assert.equal(cost.roles.Other.units, 400);
 });
