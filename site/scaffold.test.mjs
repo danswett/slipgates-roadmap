@@ -41,6 +41,7 @@ test('five-minute and manual refresh include a separate scoped keepalive', () =>
   assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/pages.yml\/enable/);
   assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/freshness\.yml\/enable/);
   assert.match(job('keepalive'), /gh api --method PUT.*actions\/workflows\/live-data\.yml\/enable/);
+  assert.match(job('keepalive'), /gh api --method POST "repos\/\$GITHUB_REPOSITORY\/actions\/workflows\/live-data\.yml\/dispatches" -f ref=main/);
   assert.doesNotMatch(job('build') + job('data'), /actions: write|\/enable/);
 });
 
