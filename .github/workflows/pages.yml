@@ -125,3 +125,6 @@ jobs:
           gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/enable"
           gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/freshness.yml/enable"
           gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/live-data.yml/enable"
+          # GitHub runs live-data.yml's cron rarely (once in 14 h on Dec 14), so the browser's live tiles went stale while this
+          # workflow ran every 15 min: each run here also starts a live-data refresh (GITHUB_TOKEN may dispatch a workflow).
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/live-data.yml/dispatches" -f ref=main
